@@ -242,6 +242,13 @@ megb_em <- function(Y, X, dom_name, smp_data, pop_data,
     dplyr::summarise(Mean = mean(unit_preds)) |>
     as.data.frame()
 
+  if (!is.null(getOption("povmap.diag.range_file"))) {
+    up <- as.numeric(unit_preds$unit_preds); eps <- 1e-7; mp <- mean_preds$Mean
+    cat(sprintf("point_cells,n=%d,lt0=%.6f,le_eps=%.6f,gt1=%.6f,ge_1meps=%.6f,min=%.4f,max=%.4f
+", length(up), mean(up < 0), mean(up <= eps), mean(up > 1), mean(up >= 1 - eps), min(up), max(up)), file = getOption("povmap.diag.range_file"), append = TRUE)
+    cat(sprintf("point_wards,n=%d,lt0=%.6f,le_eps=%.6f,gt1=%.6f,ge_1meps=%.6f,min=%.4f,max=%.4f
+", length(mp), mean(mp < 0), mean(mp <= eps), mean(mp > 1), mean(mp >= 1 - eps), min(mp), max(mp)), file = getOption("povmap.diag.range_file"), append = TRUE)
+  }
   data_sum <- data_info(dom_name = dom_name, pop = pop_data, smp = smp_data)
 
   # ── n_d diagnostic: helps detect ML bias in bootstrap σ_u ──────────────────

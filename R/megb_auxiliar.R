@@ -44,6 +44,16 @@ data_info <- function(dom_name, pop, smp) {
   # random-effect variance, for every use of the back-transformation (point estimate, bootstrap area estimates and truth,
   # benchmark target). The same function REStat's wrapper _ct4_megb_task_bt.R puts in place of the exact form.
   if (isTRUE(arcsin_plain) && identical(transformation, "arcsin")) {
+    # opt-in (NOT upstream, default off): options(povmap.boot_ea.bt = TRUE, povmap.boot_ea.var = <sigma^2_eta>) back-transforms with the exact normal mean E[sin^2(x)], x ~ N(theta, ea_var + re_var),
+    # i.e. 1/2 - 1/2 cos(2 theta) exp(-2 (ea_var + re_var)): ea_var is the EA-level effect inside the area, re_var the area effect's conditional variance (sampled areas) or sigma_u^2 (unsampled).
+    # sigma2_e = 0 (the fixed benchmark target built in megb()) stays plain. Applied wherever corrected_bt is: point estimate, replicate estimates, and the world truth.
+    .eav <- getOption("povmap.boot_ea.var")
+    if (isTRUE(getOption("povmap.boot_ea.bt", FALSE)) && is.numeric(.eav) && length(.eav) == 1L && is.finite(.eav) && .eav >= 0 && sigma2_e > 0) {
+      eb_bt <- function(hat_t, re_var = 0) arcsin_expected_back(hat_t, .eav + re_var)
+      attr(eb_bt, "uses_re_var") <- TRUE
+      environment(eb_bt) <- list2env(list(.eav = .eav), parent = getNamespace("povmap"))
+      return(eb_bt)
+    }
     plain_bt <- function(hat_t, re_var = 0) arcsin_transform_back(hat_t)
     attr(plain_bt, "uses_re_var") <- FALSE
     environment(plain_bt) <- list2env(list(), parent = getNamespace("povmap"))
@@ -191,4 +201,37 @@ data_info <- function(dom_name, pop, smp) {
   fwk$pop_data <- .megb_keep_cols(fwk$pop_data, cols)
   fwk$smp_data <- .megb_keep_cols(fwk$smp_data, cols)
   fwk
+}
+
+# ── Nested-b consistency (NOT upstream, opt-in; default off = unchanged) ─────────────────────────────────────────────
+# options(povmap.boot_ea.consist = TRUE) (needs povmap.boot_ea.var, .n_pop, .hh) makes the random-effect fit, the shrinkage and the e* pool use the nested sampling-error
+# variance of an area's mean, b_i = ea_var (1/n_i - 1/N_i) + hh / n_eff_i (floored at povmap.boot_ea.floor x s2ref / n_eff_i), instead of the pooled sigma_e^2 / n_i.
+# lme4 weights do this: the area's rows get weight w_ij * kappa_i with kappa_i = s2ref / (b_i * sum_j w_ij), so the fitted area-mean error variance is b_i * sigma^2 / s2ref
+# (s2ref = ea_var + hh, the reference EA-level variance; sigma^2 ~ s2ref when the model holds). Returns a list per area, NULL when the option is off.
+.megb_ea_nested_b <- function(dom, w = NULL) {
+  if (!isTRUE(getOption("povmap.boot_ea.consist", FALSE))) return(NULL)
+  ev <- getOption("povmap.boot_ea.var"); hh <- getOption("povmap.boot_ea.hh"); npm <- getOption("povmap.boot_ea.n_pop")
+  if (!(is.numeric(ev) && length(ev) == 1L && is.finite(ev) && ev >= 0 && is.numeric(hh) && length(hh) == 1L && is.finite(hh) && hh >= 0 && !is.null(names(npm))))
+    stop("povmap.boot_ea.consist needs povmap.boot_ea.var, .hh and .n_pop")
+  dom <- as.character(dom); if (is.null(w)) w <- rep(1, length(dom))
+  lev <- unique(dom); f <- factor(dom, levels = lev)
+  n_i <- as.numeric(table(f)); a_i <- as.numeric(tapply(w, f, sum)); n_eff <- a_i^2 / as.numeric(tapply(w^2, f, sum))
+  N_i <- as.numeric(npm[lev]); if (anyNA(N_i)) stop("povmap.boot_ea.n_pop misses some sampled areas")
+  s2ref <- ev + hh; b0 <- s2ref / n_eff
+  b_i <- pmax(ev * (1 / n_i - 1 / N_i) + hh / n_eff, getOption("povmap.boot_ea.floor", 0.05) * b0)
+  list(lev = lev, f = f, n_i = n_i, a_i = a_i, n_eff = n_eff, N_i = N_i, s2ref = s2ref, b_i = b_i, ev = ev)
+}
+# lmer weights: w_ij * kappa_i (NULL weights = unit weights); returns w unchanged when the option is off
+.megb_ea_lmm_weights <- function(dom, w = NULL) {
+  nb <- .megb_ea_nested_b(dom, w); if (is.null(nb)) return(w)
+  kap <- nb$s2ref / (nb$b_i * nb$a_i)
+  (if (is.null(w)) 1 else w) * kap[as.integer(nb$f)]
+}
+# row scale of the e* draws: the drawn area mean then has variance t_i = b_i - ea_var (N_i - n_i) / N_i^2 (floored at 5% of b_i), because the world truth adds eta*
+# (variance ea_var (N_i - n_i) / N_i^2) on top, so that the world's error d* - truth has the estimator's variance b_i. pool_sd: SD of the centred residual pool.
+.megb_ea_e_scale <- function(dom, w, pool_sd) {
+  nb <- .megb_ea_nested_b(dom, w); if (is.null(nb)) return(NULL)
+  t_i <- pmax(nb$b_i - nb$ev * pmax(nb$N_i - nb$n_i, 0) / nb$N_i^2, 0.05 * nb$b_i)
+  sc <- sqrt(t_i * nb$n_eff) / pool_sd
+  sc[as.integer(nb$f)]
 }

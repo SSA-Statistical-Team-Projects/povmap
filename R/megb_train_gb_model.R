@@ -65,6 +65,9 @@ train_gbmodel <- function(model_type, features_train, response_train,
         g  <- as.character(groups); ug <- unique(g)
         if (length(ug) < K) stop("cv_nfold = ", K, " exceeds the number of domains (", length(ug), ").")
         fd <- sample(rep_len(seq_len(K), length(ug)))     # K folds of whole domains
+        # diagnostic hook (NOT upstream): options(povmap.megb.cv_group_map = <named vector, domain -> group>) assigns the folds to whole groups of domains (e.g. LGAs); unset = unchanged
+        .cm <- getOption("povmap.megb.cv_group_map")
+        if (!is.null(.cm)) { gg <- unname(.cm[ug]); if (anyNA(gg)) stop("cv_group_map misses domains."); ugg <- unique(gg); if (length(ugg) < K) stop("fewer groups than folds."); fd <- sample(rep_len(seq_len(K), length(ugg)))[match(gg, ugg)] }
         .folds <- lapply(seq_len(K), function(k) which(g %in% ug[fd == k]))
       }
       .keep <- isTRUE(keep_fold_models)

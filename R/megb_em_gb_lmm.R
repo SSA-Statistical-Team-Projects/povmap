@@ -56,10 +56,13 @@ em_gb_lmm <- function(Y,
   # Attach weights as a column on `data` so lme4 can find them by name (works
   # around lme4's evaluation of `weights` in the model frame).
   if (!is.null(weights)) data$.megb_w <- as.numeric(weights)
+  # nested-b consistency (opt-in, default off): lmer weights times the area factor, so sigma_u^2 and the shrinkage use b_i (booster weights unchanged)
+  .w_nb <- .megb_ea_lmm_weights(data[[dom_name]], if (!is.null(weights)) as.numeric(weights) else NULL)
+  if (isTRUE(getOption("povmap.boot_ea.consist", FALSE))) data$.megb_w <- .w_nb
   suppressMessages(
     lmefit_init <- lme4::lmer(
       formula_lmm_init, data = data, REML = FALSE,
-      weights = if (!is.null(weights)) data$.megb_w else NULL
+      weights = if (!is.null(data$.megb_w)) data$.megb_w else NULL
     )
   )
   adjusted_target <- target - (stats::predict(lmefit_init) - lme4::fixef(lmefit_init))
@@ -114,7 +117,7 @@ em_gb_lmm <- function(Y,
     suppressMessages(
       lmefit <- lme4::lmer(
         formula_lmm, data = data, REML = FALSE,
-        weights = if (!is.null(weights)) data$.megb_w else NULL
+        weights = if (!is.null(data$.megb_w)) data$.megb_w else NULL
       )
     )
 

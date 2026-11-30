@@ -171,7 +171,7 @@ ran_comp <- function(unit_pred_smp, smp_data, Y, dom_name, error_sd,
   # previous behaviour bit for bit. No random numbers are drawn here.
   if (!identical(boot_area_var, "legacy")) {
     out <- .megb_boot_area_var(boot_area_var, residuals_gb, Y, gb_smp, smp_data, dom_name,
-                               error_sd, weights, weightedBS, ran_effs)
+                               error_sd, weights, weightedBS, ran_effs, ran_eff_sd = model$ran_eff_sd)
     gb_res   <- out$gb_res
     ran_effs <- out$ran_effs
     smp_data_tmp$gb_res <- gb_res
@@ -195,7 +195,7 @@ ran_comp <- function(unit_pred_smp, smp_data, Y, dom_name, error_sd,
 #                sigma_b2_MM = max(0, var_w(d_i) - mean_w(error_sd^2 / n_i)), weights
 #                a_i = sum of the unit weights of area i (unit weights 1 when absent).
 .megb_boot_area_var <- function(mode, residuals_gb, Y, gb_smp, smp_data, dom_name,
-                                error_sd, weights, weightedBS, ran_effs_legacy) {
+                                error_sd, weights, weightedBS, ran_effs_legacy, ran_eff_sd = NULL) {
   stopifnot(mode %in% c("centred", "centred_mm"))
   dom_chr <- as.character(smp_data[[dom_name]])
   insamp  <- as.character(unique(smp_data[[dom_name]]))
@@ -234,17 +234,45 @@ ran_comp <- function(unit_pred_smp, smp_data, Y, dom_name, error_sd,
     dbar  <- sum(a_i * d_i) / sum(a_i)
     var_w <- sum(a_i * (d_i - dbar)^2) / sum(a_i)
     noise <- sum(a_i * error_sd^2 / n_eff) / sum(a_i)
+    # EA-level effect (NOT upstream, opt-in; default off = unchanged). options(povmap.boot_ea.var = <sigma^2_eta, model scale>, povmap.boot_ea.n_pop = <named vector: EAs per area in the population>)
+    # makes the sampling-error variance of an area's direct deviation d_i  sigma_e^2/n_i - sigma_eta^2/N_i  (the sampled EAs are part of the area truth), floored at
+    # povmap.boot_ea.floor (default 0.05) x sigma_e^2/n_i. The EA effects of the unsampled EAs enter the world truth in mse_megb().
+    .ea_var <- getOption("povmap.boot_ea.var"); b_ea <- NULL
+    if (is.numeric(.ea_var) && length(.ea_var) == 1L && is.finite(.ea_var) && .ea_var >= 0) {
+      .npm <- getOption("povmap.boot_ea.n_pop"); if (is.null(names(.npm))) stop("povmap.boot_ea.var needs povmap.boot_ea.n_pop, a vector named by area")
+      N_i <- as.numeric(.npm[names(table(fdom))]); if (anyNA(N_i)) stop("povmap.boot_ea.n_pop misses some sampled areas")
+      b0 <- error_sd^2 / n_eff; b_ea <- pmax(b0 - .ea_var / N_i, getOption("povmap.boot_ea.floor", 0.05) * b0)
+      # povmap.boot_ea.hh = <sigma^2_hh, model scale, household noise of one EA value> replaces sigma_e^2 in b by the nested structure  sigma_eta^2 (1/n_i - 1/N_i) + sigma_hh^2 / n_eff
+      .hh <- getOption("povmap.boot_ea.hh")
+      if (is.numeric(.hh) && length(.hh) == 1L && is.finite(.hh) && .hh >= 0) b_ea <- pmax(.ea_var * (1 / n_i - 1 / N_i) + .hh / n_eff, getOption("povmap.boot_ea.floor", 0.05) * b0)
+      # povmap.boot_ea.hh_row = <numeric vector, one per sample row in the order passed to megb(): household-noise variance v_j of the row's EA, model scale> with
+      # povmap.boot_ea.hh_row_y = <the response of those rows, as a guard> (opt-in, default off). megb_mse() sorts the rows by domain and stores the sorted vector in
+      # povmap.boot_ea.hh_row_sorted after checking it against Y. It replaces the scalar hh / n_eff by the exact ward noise  sum_j w_j^2 v_j / (sum_j w_j)^2  (w = the unit
+      # weights above):  b_i = sigma_eta^2 (1/n_i - 1/N_i) + sum w^2 v / (sum w)^2.
+      .hr <- getOption("povmap.boot_ea.hh_row_sorted")
+      if (is.numeric(.hr) && length(.hr) == length(fdom)) b_ea <- pmax(.ea_var * (1 / n_i - 1 / N_i) + as.numeric(tapply(w_u^2 * .hr, fdom, sum)) / a_i^2, getOption("povmap.boot_ea.floor", 0.05) * b0)
+      noise <- sum(a_i * b_ea) / sum(a_i)
+    }
     sb2   <- max(0, var_w - noise)
+    # stage 3 candidate B (NOT upstream): options(povmap.boot_area_var.floor = TRUE) floors the moment estimator at the point fit's sigma_u^2
+    sb2_mm <- sb2
+    # oracle check (NOT upstream): options(povmap.boot_area_var.fixed = <number>) sets the world's area-effect variance (model scale) to that value
+    if (is.numeric(getOption("povmap.boot_area_var.fixed")) && length(getOption("povmap.boot_area_var.fixed")) == 1L) sb2 <- getOption("povmap.boot_area_var.fixed")
+    if (isTRUE(getOption("povmap.boot_area_var.floor", FALSE)) && !is.null(ran_eff_sd) && is.finite(ran_eff_sd)) sb2 <- max(sb2, ran_eff_sd^2)
     # The draws u* are taken with equal probability, or with probability proportional to a_i when weightedBS and
     # weights are in use (sample_ud in mse_megb). The pool is centred and rescaled under exactly those
     # probabilities, so the empirical sd of the drawn u* is sqrt(sb2). (The legacy rescale of the BLUPs to
     # ran_eff_sd, in ran_comp above, is bypassed here.)
+    # variant (c) (NOT upstream, opt-in): options(povmap.boot_area_var.district_cap = <tau^2_ML>) keeps the moment total sb2 as the world's area variance and splits it into a district
+    # effect with variance min(tau^2, sb2) (drawn in mse_megb, options district_len) and an independent area effect with the remainder.
+    tau2_used <- 0; .cap <- getOption("povmap.boot_area_var.district_cap")
+    if (is.numeric(.cap) && length(.cap) == 1L && is.finite(.cap) && .cap > 0) { tau2_used <- min(.cap, sb2); sb2 <- sb2 - tau2_used }
     w_s   <- if (use_w) a_i else rep(1, length(d_i))
     dc    <- d_i - sum(w_s * d_i) / sum(w_s)
     sd_s  <- sqrt(sum(w_s * dc^2) / sum(w_s))
     ran_effs <- if (sb2 > 0 && sd_s > 1e-10) dc / sd_s * sqrt(sb2) else rep(0, length(d_i))
-    area_mm  <- c(area_mm, list(sigma_b2_mm = sb2, var_w_d = var_w, mean_noise = noise,
-                                mean_noise_n = sum(a_i * error_sd^2 / n_i) / sum(a_i),
+    area_mm  <- c(area_mm, list(tau2_used = tau2_used, sigma_b2_mm = sb2, sigma_b2_mm_raw = sb2_mm, sigma_u2_point = if (is.null(ran_eff_sd)) NA_real_ else ran_eff_sd^2, var_w_d = var_w, mean_noise = noise,
+                                mean_noise_n = sum(a_i * error_sd^2 / n_i) / sum(a_i), ea_var = if (is.null(b_ea)) NA_real_ else .ea_var, n_floored = if (is.null(b_ea)) NA_integer_ else sum(b_ea <= getOption("povmap.boot_ea.floor", 0.05) * error_sd^2 / n_eff + 1e-15),
                                 n_areas = length(d_i), n_single_unit_areas = sum(n_i < 2)))
   }
   list(gb_res = gb_res, ran_effs = ran_effs, pool_res = pool_res, pool_w = pool_w, area_mm = area_mm)

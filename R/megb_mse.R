@@ -4,6 +4,8 @@
 #' @importFrom future plan multisession multicore sequential
 #' @importFrom dplyr group_by summarise
 
+.megb_dom_sum <- function(idx, v, n) { out <- numeric(n); r <- rowsum(v, idx); out[as.integer(rownames(r))] <- r[, 1]; out }
+
 mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
                      B, initial_random_effects, ErrorTolerance, MaxIterations,
                      cov_names, gradient_params = list(), formula_random_effects,
@@ -105,6 +107,12 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
   if (!is.null(unit_pred_smp))   unit_pred_smp   <- unit_pred_smp[sort_smp]
   if (!is.null(gb_smp))          gb_smp          <- gb_smp[sort_smp]
   if (!is.null(gb_cf))           gb_cf           <- gb_cf[sort_smp]
+  # povmap.boot_ea.hh_row (+ .hh_row_y): per-row household-noise variances in the input order of smp_data; checked against Y and sorted like the rows (opt-in, default off)
+  options(povmap.boot_ea.hh_row_sorted = NULL); .hrp <- getOption("povmap.boot_ea.hh_row"); .hry <- getOption("povmap.boot_ea.hh_row_y")
+  if (is.numeric(.hrp) && is.null(names(.hrp))) {
+    if (length(.hrp) != length(sort_smp) || length(.hry) != length(sort_smp) || any(!is.finite(.hrp)) || max(abs(Y - .hry[sort_smp])) > 1e-8) stop("povmap.boot_ea.hh_row must have one finite value per sample row, with povmap.boot_ea.hh_row_y equal to the response in the same order")
+    options(povmap.boot_ea.hh_row_sorted = .hrp[sort_smp])
+  }
   # Re-extract weights from the (now-sorted) column to guarantee alignment.
   smp_weights_vec <- if (!is.null(smp_weights_col) &&
                          smp_weights_col %in% colnames(smp_data)) {
@@ -229,7 +237,38 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
                                   prob = ud_prob)
 
   e_smp    <- apply(matrix(NA, nrow = length(gb_smp), ncol = B), 2, block_sample_e_smp)
+  # nested-b consistency (opt-in, default off): e* drawn at the nested sampling-error variance of the area mean
+  .es <- .megb_ea_e_scale(smp_data[[dom_name]], smp_weights_vec, ran_obj$area_mm$pool_sd)
+  if (!is.null(.es)) e_smp <- e_smp * .es
+  # EA effects drawn per sampled EA (opt-in, default off; options(povmap.boot_ea.eta_draw = TRUE), needs povmap.boot_ea.var, .hh, .n_pop): the sample row's error is
+  # eta_j* + h_j*, eta_j* ~ N(0, ea_var) (own RNG stream, global stream restored) and h_j* the residual-pool draw rescaled to variance hh. The sampled EAs' eta enters the area
+  # truth too (summed / N_d, added to u* below), so the world's direct estimate and truth share them and the truth averages over all N_d EAs.
+  eta_smp <- NULL; eta_smp_dom <- NULL
+  if (isTRUE(getOption("povmap.boot_ea.eta_draw", FALSE))) {
+    .ev <- getOption("povmap.boot_ea.var"); .hv <- getOption("povmap.boot_ea.hh"); .ps <- ran_obj$area_mm$pool_sd
+    .hr <- getOption("povmap.boot_ea.hh_row_sorted"); .hrow <- is.numeric(.hr) && length(.hr) == length(gb_smp)   # per-EA household-noise variances (see megb_mse_auxiliar.R); replaces the scalar hh
+    if (.hrow) { .vr <- .hr; .hv <- 1 }
+    if (!(is.numeric(.ev) && is.numeric(.hv) && is.finite(.ev) && is.finite(.hv) && is.finite(.ps) && .ps > 0)) stop("povmap.boot_ea.eta_draw needs povmap.boot_ea.var and .hh")
+    .had2 <- exists(".Random.seed", envir = globalenv(), inherits = FALSE); if (.had2) .old_seed2 <- get(".Random.seed", envir = globalenv())
+    set.seed(as.integer(getOption("povmap.boot_ea.seed", 1L)) + 1000003L)
+    eta_smp <- matrix(stats::rnorm(length(gb_smp) * B, sd = sqrt(.ev)), nrow = length(gb_smp), ncol = B)
+    if (.had2) assign(".Random.seed", .old_seed2, envir = globalenv()) else rm(".Random.seed", envir = globalenv())
+    e_smp <- e_smp * (if (.hrow) sqrt(.vr) else sqrt(.hv)) / .ps + eta_smp
+    eta_smp_dom <- match(as.character(smp_data[[dom_name]]), domains)
+  }
   u_d_star <- apply(matrix(NA, nrow = length(domains), ncol = B), 2, sample_ud)
+  # district effects in the world (opt-in, default off; options(povmap.boot_area_var.district = <tau^2>, povmap.boot_area_var.district_len = 3)): a_g* ~ N(0, tau^2) per district
+  # (the first district_len characters of the area label), added to every area's u* (sample and truth). Own RNG stream, global stream restored.
+  .tau2 <- getOption("povmap.boot_area_var.district")
+  if (!is.null(getOption("povmap.boot_area_var.district_cap")) && !is.null(.bam$tau2_used)) .tau2 <- .bam$tau2_used
+  if (is.numeric(.tau2) && length(.tau2) == 1L && is.finite(.tau2) && .tau2 > 0) {
+    .gl <- substr(as.character(domains), 1L, as.integer(getOption("povmap.boot_area_var.district_len", 3L))); .gu <- unique(.gl)
+    .had3 <- exists(".Random.seed", envir = globalenv(), inherits = FALSE); if (.had3) .old_seed3 <- get(".Random.seed", envir = globalenv())
+    set.seed(as.integer(getOption("povmap.boot_ea.seed", 1L)) + 2000003L)
+    .ag <- matrix(stats::rnorm(length(.gu) * B, sd = sqrt(.tau2)), nrow = length(.gu), ncol = B)
+    if (.had3) assign(".Random.seed", .old_seed3, envir = globalenv()) else rm(".Random.seed", envir = globalenv())
+    u_d_star <- u_d_star + .ag[match(.gl, .gu), , drop = FALSE]
+  }
   # test/diagnostic hook: options(povmap.boot_area_var.diag_env = <environment>) receives the drawn u* (no effect when unset)
   .bav_env <- getOption("povmap.boot_area_var.diag_env")
   if (is.environment(.bav_env)) .bav_env$u_d_star <- u_d_star
@@ -252,6 +291,23 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
   # we don't materialise pop-level e — saves memory and avoids extra noise.
   pop_dom_idx   <- match(as.character(pop_data[[dom_name]]), domains)
   gb_pop_d_mean <- as.numeric(tapply(gb_pop_vec, pop_dom_idx, mean))
+  # EA-level effect of the unsampled EAs in the world truth (NOT upstream, opt-in, default off = unchanged): options(povmap.boot_ea.var, povmap.boot_ea.n_pop, povmap.boot_ea.seed).
+  # eta_star[d, b] ~ N(0, sigma_eta^2 (N_d - n_d) / N_d^2), n_d = 0 for unsampled areas; drawn from its own RNG stream (the global stream is restored), so the other draws are unchanged.
+  eta_star <- NULL; .ea_var <- getOption("povmap.boot_ea.var")
+  if (is.numeric(.ea_var) && length(.ea_var) == 1L && is.finite(.ea_var) && .ea_var >= 0 && !identical(getOption("povmap.boot_ea.truth"), FALSE)) {   # povmap.boot_ea.truth = FALSE: b adjustment only (diagnostic)
+    .npm <- getOption("povmap.boot_ea.n_pop"); N_d <- as.numeric(.npm[domains]); if (anyNA(N_d)) stop("povmap.boot_ea.n_pop misses some domains")
+    sd_eta <- sqrt(.ea_var * pmax(N_d - n_d_smp, 0)) / N_d
+    .had <- exists(".Random.seed", envir = globalenv(), inherits = FALSE); if (.had) .old_seed <- get(".Random.seed", envir = globalenv())
+    set.seed(as.integer(getOption("povmap.boot_ea.seed", 1L)))
+    eta_star <- matrix(stats::rnorm(length(domains) * B), nrow = length(domains), ncol = B) * sd_eta
+    if (.had) assign(".Random.seed", .old_seed, envir = globalenv()) else rm(".Random.seed", envir = globalenv())
+    u_d_star <- u_d_star + eta_star
+    if (!is.null(eta_smp)) {   # sampled EAs' eta: part of the truth too, summed over the area's sampled EAs / N_d
+      .es_sum <- matrix(0, nrow = length(domains), ncol = B)
+      for (b_ in seq_len(B)) .es_sum[, b_] <- .megb_dom_sum(eta_smp_dom, eta_smp[, b_], length(domains))
+      u_d_star <- u_d_star + .es_sum / N_d
+    }
+  }
   tau_star      <- gb_pop_d_mean + u_d_star    # broadcasts: D × B (transformed scale)
 
   # ── tau_star on the ORIGINAL scale: per-cell back-transform, then aggregate ──
@@ -266,10 +322,17 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
   # every domain, sampled or not: the truth carries an area effect everywhere), and
   # the point estimate's population-weighted domain aggregation (agg_dom) are used.
   # Column b pairs with replicate iteration b downstream (keep_orig indexing).
+  # opt-in corrected back-transform (povmap.boot_ea.bt): u* and eta* are drawn, so the world truth averages only over the EA spread around eta*, variance ea_var (1 - 1/N_d):
+  # re_truth = -ea_var / N_d shifts the bt's V = ea_var + re_var to that value. 0 (no effect) when the option is off or the bt is plain.
+  re_truth <- 0
+  if (isTRUE(getOption("povmap.boot_ea.bt", FALSE)) && is.numeric(.ea_var) && length(.ea_var) == 1L && is.finite(.ea_var) && .ea_var >= 0) {
+    .npm_t <- getOption("povmap.boot_ea.n_pop"); N_t <- as.numeric(.npm_t[domains]); if (anyNA(N_t)) stop("povmap.boot_ea.n_pop misses some domains")
+    re_truth <- -.ea_var / N_t[pop_dom_idx]
+  }
   tau_star_orig_pc <- NULL
   if (!is.null(corrected_bt)) {
     tau_star_orig_pc <- vapply(seq_len(B), function(b) {
-      cell_orig <- corrected_bt(gb_pop_vec + u_d_star[pop_dom_idx, b])
+      cell_orig <- corrected_bt(gb_pop_vec + u_d_star[pop_dom_idx, b], re_truth)
       agg_dom(cell_orig)
     }, numeric(length(domains)))
   }
@@ -281,6 +344,13 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
       stop("bench_target = \"truth\" needs the original-scale bootstrap truth, which needs a back-transformation function.")
     bm_target <- .megb_target_star(tau_star_orig_pc, domains, bench_star$dom_group, bench_star$dom_w,
                                    bench_star$draws, bench_star$lo, bench_star$hi)
+    # diagnostic (no effect when unset): options(povmap.diag.range_file = <path>) appends the share of replicate targets / truths / domain truths outside [0,1] or at the logit-raking boundary
+    if (!is.null(getOption("povmap.diag.range_file"))) {
+      eps <- 1e-7; tp <- tau_star_orig_pc
+      cat(sprintf("rep_targets,n=%d,le0=%.6f,le_eps=%.6f,ge1=%.6f,ge_1meps=%.6f,min=%.4f,max=%.4f\n", length(bm_target), mean(bm_target < 0), mean(bm_target <= eps), mean(bm_target > 1), mean(bm_target >= 1 - eps), min(bm_target), max(bm_target)),
+          file = getOption("povmap.diag.range_file"), append = TRUE)
+      cat(sprintf("rep_truth_ward,n=%d,lt0=%.6f,gt1=%.6f,min=%.4f,max=%.4f\n", length(tp), mean(tp < 0), mean(tp > 1), min(tp), max(tp)), file = getOption("povmap.diag.range_file"), append = TRUE)
+    }
   }
 
   # ── Bootstrap "samples" are the original smp_data with y_star injected ──
@@ -522,7 +592,7 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
         # sample; hence the single pass by default.
         y_i <- y_star_smp[, i]
         em  <- tryCatch(
-          .megb_leaf_em(CFB, X_smp_mat, X_pop_mat, y_i, w_ref, fit_data, lmm_formula, smp_weights_vec,
+          .megb_leaf_em(CFB, X_smp_mat, X_pop_mat, y_i, w_ref, fit_data, lmm_formula, .megb_ea_lmm_weights(smp_data[[dom_name]], smp_weights_vec),
                         use_leaf = .use_leaf, predict = .cfp, predict_unsampled = .cfu,
                         max_iterations = if (isFALSE(getOption("povmap.leaves_only.em", FALSE))) 0L else MaxIterations,
                         error_tolerance = ErrorTolerance,
