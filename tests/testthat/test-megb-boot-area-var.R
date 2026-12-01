@@ -165,3 +165,37 @@ test_that("centred_mm: d_i uses the held-out fold predictions, also with predict
     if (ps == "full") expect_false(isTRUE(all.equal(r$f$boot_diag$boot_area_var$sigma_b2_mm, sb2(r, r$e$gb_smp), tolerance = 1e-6)))   # not from the in-sample one
   }
 })
+
+## ---- povmap.boot_area_var.tau2_uncap (Nigeria MEGB 2026): the district part is tau^2, not min(tau^2, sb2) ----
+test_that("tau2_uncap: identical split when tau2 <= sb2 (the 47 uncapped Nigeria fits), uncapped only where the cap binds", {
+  # (sb2, tau2) of the 50 regenerated fits (rport_20261130), rounded to 6 digits: 2023 (20), 2019 (20), MICS 2021 (10); the three capped fits are the last three
+  sb2 <- c(.016090, .020990, .011340, .009550, .017770, .032860, .007680, .009260, .008920, .011630, .010050, .012470, .007820, .010990, .009710, .011270, .025180, .000080, .000200,
+           .017500, .022620, .017210, .020980, .017460, .019240, .010410, .013470, .004390, .009020, .010660, .012290, .009700, .012940, .011580, .011440, .000260, .000310,
+           .007990, .004370, .007160, .007540, .010810, .013690, .009420, .005600, .005820, .004340,
+           0, .000134, .006648)
+  tau2 <- c(.002750, .000910, .002650, .000310, .004140, .002320, .002930, .001050, .002230, .001220, .004460, .001880, .002990, .001010, .006410, .002070, .020920, .000040, .000030,
+           .003100, .001440, .004850, .002620, .003540, .001800, .003480, .001370, .000950, .000630, .002330, .000770, .003000, .001130, .005830, .001670, .000040, .000010,
+           .002080, .001190, .002070, .001180, .002050, .001570, .003150, .001430, .001630, .000670,
+           .010540, .009160, .010870)
+  expect_identical(length(sb2), length(tau2))
+  for (k in seq_along(sb2)) {
+    cap <- povmap:::.boot_area_split(sb2[k], tau2[k], FALSE); unc <- povmap:::.boot_area_split(sb2[k], tau2[k], TRUE)
+    if (tau2[k] <= sb2[k]) expect_identical(unc, cap)                                                # not capped: identical draws
+    else { expect_equal(cap$tau2_used, sb2[k]); expect_equal(unc$tau2_used, tau2[k]); expect_equal(unc$sb2_ind, 0) }
+  }
+  expect_equal(sum(tau2 > sb2), 3L)                                                                  # the three capped fits
+  expect_identical(povmap:::.boot_area_split(0.02, NULL, TRUE), list(tau2_used = 0, sb2_ind = 0.02))  # no cap given: unchanged, whatever uncap says
+})
+
+test_that("tau2_uncap in .megb_boot_area_var: default unchanged; TRUE gives identical output when tau2 <= sb2, tau2_used = tau2 when the cap binds", {
+  T0 <- .bav_toy(); sd_e <- 0.3
+  run <- function(cap, unc) { op <- options(povmap.boot_area_var.district_cap = cap, povmap.boot_area_var.tau2_uncap = unc); on.exit(options(op))
+    povmap:::.megb_boot_area_var("centred_mm", T0$res, T0$Y, T0$gbs, T0$smp, "dom", sd_e, T0$w, FALSE, c(0, 0, 0)) }
+  base <- run(NULL, NULL); sb2 <- base$area_mm$sigma_b2_mm; expect_gt(sb2, 0)
+  expect_identical(run(sb2 / 3, NULL), run(sb2 / 3, FALSE))                                         # option unset = FALSE
+  expect_identical(run(sb2 / 3, TRUE), run(sb2 / 3, FALSE))                                         # tau2 <= sb2: identical (ran_effs and every diagnostic)
+  expect_identical(run(sb2, TRUE), run(sb2, FALSE))                                                 # tau2 = sb2
+  hi <- 2 * sb2; a <- run(hi, FALSE)$area_mm; b <- run(hi, TRUE)
+  expect_equal(a$tau2_used, sb2); expect_equal(a$sigma_b2_mm, 0)                                    # capped: the district part is cut to sb2
+  expect_equal(b$area_mm$tau2_used, hi); expect_equal(b$area_mm$sigma_b2_mm, 0); expect_equal(b$area_mm$sigma_b2_mm_raw, sb2)   # uncapped: tau2, no independent part
+})

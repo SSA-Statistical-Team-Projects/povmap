@@ -185,6 +185,14 @@ ran_comp <- function(unit_pred_smp, smp_data, Y, dom_name, error_sd,
        area_w = area_w_out)
 }
 
+# Split of the moment total sb2 into the district (state) part and the independent area part (see the comment at its call). cap = options(povmap.boot_area_var.district_cap), the
+# three-level tau^2; uncap = options(povmap.boot_area_var.tau2_uncap). No cap: all of sb2 is independent. Capped (default): tau2_used = min(cap, sb2), the rest independent.
+# Uncapped: tau2_used = cap and the independent part is max(0, sb2 - cap); identical to the capped split whenever cap <= sb2.
+.boot_area_split <- function(sb2, cap, uncap = FALSE) {
+  if (!(is.numeric(cap) && length(cap) == 1L && is.finite(cap) && cap > 0)) return(list(tau2_used = 0, sb2_ind = sb2))
+  if (isTRUE(uncap)) list(tau2_used = cap, sb2_ind = max(0, sb2 - cap)) else { t2 <- min(cap, sb2); list(tau2_used = t2, sb2_ind = sb2 - t2) }
+}
+
 # The two non-legacy bootstrap worlds. Pure function of its arguments (no RNG).
 #  "centred":    e* pool = residuals centred within the area (weighted mean when
 #                weightedBS and weights are in use) and scaled by sqrt(n_i/(n_i - 1));
@@ -265,8 +273,10 @@ ran_comp <- function(unit_pred_smp, smp_data, Y, dom_name, error_sd,
     # ran_eff_sd, in ran_comp above, is bypassed here.)
     # variant (c) (NOT upstream, opt-in): options(povmap.boot_area_var.district_cap = <tau^2_ML>) keeps the moment total sb2 as the world's area variance and splits it into a district
     # effect with variance min(tau^2, sb2) (drawn in mse_megb, options district_len) and an independent area effect with the remainder.
-    tau2_used <- 0; .cap <- getOption("povmap.boot_area_var.district_cap")
-    if (is.numeric(.cap) && length(.cap) == 1L && is.finite(.cap) && .cap > 0) { tau2_used <- min(.cap, sb2); sb2 <- sb2 - tau2_used }
+    # options(povmap.boot_area_var.tau2_uncap = TRUE) (NOT upstream, default FALSE = unchanged) stops capping the district part at the moment total: tau2_used = tau^2 and the independent
+    # area part is max(0, sb2 - tau^2). When tau^2 <= sb2 the two rules give the same split, so only fits where the cap binds (sb2 < tau^2) change.
+    .sp <- .boot_area_split(sb2, getOption("povmap.boot_area_var.district_cap"), isTRUE(getOption("povmap.boot_area_var.tau2_uncap", FALSE)))
+    tau2_used <- .sp$tau2_used; sb2 <- .sp$sb2_ind
     w_s   <- if (use_w) a_i else rep(1, length(d_i))
     dc    <- d_i - sum(w_s * d_i) / sum(w_s)
     sd_s  <- sqrt(sum(w_s * dc^2) / sum(w_s))
