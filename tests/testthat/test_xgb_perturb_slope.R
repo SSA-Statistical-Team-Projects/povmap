@@ -85,6 +85,9 @@ fit_slope <- function(d, se = c(R1 = 0.02, R2 = 0.005, R3 = 0.01)) {
 }
 
 test_that("through xgb(): realised slopes, and sensible widths for a group pinned at zero", {
+  # The Agresti-Coull boundary step in benchmark_xgb() (diag4, on by default) deliberately moves near-zero targets to (n p + 2) / (n + 4),
+  # which is exactly what this test pins at zero (group R2). Turn the step off here; withr restores the old option when the test ends.
+  withr::local_options(povmap.bench_boundary_ac = FALSE)
   d <- make_slope_data()
   se <- c(R1 = 0.02, R2 = 0.005, R3 = 0.01)
   fit <- fit_slope(d, se)

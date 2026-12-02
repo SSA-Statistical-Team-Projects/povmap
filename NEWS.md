@@ -8,6 +8,7 @@ The build that produced the Nigeria 2023 (7 November 2026), 2019 and MICS 2021 E
 * **`povmap.boot_area_var.tau2_uncap` (default FALSE, unchanged).** With `district_cap`, TRUE stops capping the district part at the moment total: `tau2_used = tau2` and the independent area part is `max(0, sb2 - tau2)`. Identical to the capped split whenever `tau2 <= sb2` (47 of the 50 regenerated Nigeria fits); only fits where the cap binds change.
 * **Agresti-Coull boundary target in `benchmark_xgb()` (on by default).** A benchmark group whose target is at or below eps or at or above 1 - eps gets the target (n p + 2)/(n + 4), in the real fit and in every replicate, with n the Kish effective sample size of the group (`povmap.bench_boundary_se`, `povmap.bench_boundary_deff`). `options(povmap.bench_boundary_ac = FALSE)` turns it off; a named vector of n may be supplied.
 * **Diagnostics.** `povmap.diag.range_file`, `povmap.megb.cv_group_map`.
+* **Known issues.** `test_xgb_smearing.R` ("the correction removes the sqrt smearing bias") fails identically at 71986dc: its tolerance of 2e-4 is below the Monte Carlo noise of the 2e6-draw check (about 6e-4), so it depends on the random stream. To be fixed separately. `test_xgb_perturb_slope.R` now sets `povmap.bench_boundary_ac = FALSE` for its xgb() test, because the Agresti-Coull step moves the near-zero target that test pins.
 
 # povmap (development version, after 1.0.8 / v0.6.6)
 
