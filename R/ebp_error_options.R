@@ -11,6 +11,9 @@
 ##                              as the normal model is drawn.
 ##   draw_coefficients         TRUE draws beta from N(beta hat, gls_vcov) in every Monte Carlo population, and
 ##                              recomputes the in-sample area effects from the drawn beta.
+##   insample_area_effects     "recompute" (default) or "hold". Under "hold" a coefficient draw shifts only X beta
+##                              and the in-sample area-effect means stay at their fitted values, as in the paper's
+##                              ELL arm (ell_core.R) and semi-parametric arm (ell_core_e7.R).
 ##   draw_variance_components  TRUE draws sigma_e2 and sigma_u2 in every Monte Carlo population from their sampling
 ##                              distribution under the fitted model. A new sample outcome is generated on the sample's
 ##                              own X, weights and areas, under the error options set, and Henderson III is refitted.
@@ -22,7 +25,8 @@
 # Argument checks. Returns the resolved options, with active = TRUE when any of them departs from the default path.
 ebp_error_options <- function(household_errors = "normal", area_effects = "normal", max_components = 2L,
                               draw_coefficients = NULL, draw_variance_components = FALSE,
-                              uncertainty = "bootstrap", weights_type = NULL, L = 50, MSE = FALSE,
+                              uncertainty = "bootstrap", insample_area_effects = "recompute",
+                              weights_type = NULL, L = 50, MSE = FALSE,
                               boot_type = "parametric", smp_subdomains = NULL, pop_subdomains = NULL,
                               MSE_pop_weights = NULL, data.table = FALSE, benchmark = NULL) {
   one_of <- function(x, name, values) {
@@ -33,6 +37,7 @@ ebp_error_options <- function(household_errors = "normal", area_effects = "norma
   one_of(household_errors, "household_errors", c("normal", "empirical"))
   one_of(area_effects, "area_effects", c("normal", "mixture"))
   one_of(uncertainty, "uncertainty", c("bootstrap", "simulation"))
+  one_of(insample_area_effects, "insample_area_effects", c("recompute", "hold"))
   if (!(is.numeric(max_components) && length(max_components) == 1L && max_components %in% 1:4)) {
     stop("max_components must be a whole number from 1 to 4.", call. = FALSE)
   }
@@ -72,7 +77,8 @@ ebp_error_options <- function(household_errors = "normal", area_effects = "norma
   }
   list(household_errors = household_errors, area_effects = area_effects,
        max_components = as.integer(max_components), draw_coefficients = draw_coefficients,
-       draw_variance_components = draw_variance_components, uncertainty = uncertainty, active = active)
+       draw_variance_components = draw_variance_components, uncertainty = uncertainty,
+       insample_area_effects = insample_area_effects, active = active)
 }
 
 ebp_opts_active <- function(framework) isTRUE(framework$ebp_opts$active)
@@ -134,13 +140,11 @@ ebp_draw_beta <- function(model_par) {
 
 # gen_model for coefficients beta and the variance components in model_par: the in-sample area effects
 # gamma times the area-mean residual, mu, and sigmav2est = sigma_u2 (1 - gamma).
+# Under insample_area_effects = "hold" the in-sample area-effect means stay at their fitted values (those in the
+# gen_model passed in) and mu is shifted by X_pop (beta - beta hat) only, exactly as ell_core.R does. With the
+# variance components held too, sigmav2est also stays at its fitted value.
 ebp_update_gen_model <- function(framework, model_par, gen_model, beta, fixed) {
   aux <- model_par$ebp_aux
-  res <- as.numeric(aux$y - aux$X %*% beta)
-  rbar <- area_wmean(res, aux$w, aux$idx)
-  re_smp <- aux$gamma * rbar
-  re_full <- numeric(length(framework$dist_obs_dom))
-  re_full[framework$dist_obs_dom] <- re_smp
   X_pop <- framework$X_pop_cache
   if (is.null(X_pop)) {
     ## Built as gen_model() builds it when the cache is off.
@@ -148,6 +152,21 @@ ebp_update_gen_model <- function(framework, model_par, gen_model, beta, fixed) {
     pd[[paste0(fixed[2])]] <- seq_len(nrow(pd))
     X_pop <- model.matrix(fixed, pd)
   }
+  if (identical(framework$ebp_opts$insample_area_effects, "hold")) {
+    beta_hat <- as.numeric(gen_model$betas)
+    gen_model$mu <- gen_model$mu + X_pop %*% (beta - beta_hat)
+    gen_model$mu_fixed <- X_pop %*% beta
+    gen_model$betas <- beta
+    if (isTRUE(framework$ebp_opts$draw_variance_components)) {
+      gen_model$sigmav2est <- model_par$sigmau2est * (1 - aux$gamma)
+    }
+    return(gen_model)
+  }
+  res <- as.numeric(aux$y - aux$X %*% beta)
+  rbar <- area_wmean(res, aux$w, aux$idx)
+  re_smp <- aux$gamma * rbar
+  re_full <- numeric(length(framework$dist_obs_dom))
+  re_full[framework$dist_obs_dom] <- re_smp
   gen_model$betas <- beta
   gen_model$rand_eff <- re_full
   gen_model$rbar_smp <- rbar

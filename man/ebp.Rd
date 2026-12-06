@@ -52,6 +52,7 @@ ebp(
   draw_coefficients = NULL,
   draw_variance_components = FALSE,
   uncertainty = "bootstrap",
+  insample_area_effects = "recompute",
   data.table = FALSE,
   indicators = NULL,
   model_parameters = NULL,
@@ -317,6 +318,14 @@ draws the coefficients from a normal distribution with the GLS covariance
 \code{gls_vcov}, and the in-sample area effects are recomputed from the draw.
 The default \code{NULL} means \code{TRUE} when \code{uncertainty = "simulation"}
 and \code{FALSE} otherwise.}
+
+\item{insample_area_effects}{a character string, \code{"recompute"} or \code{"hold"}.
+It sets what a coefficient draw does to the area effects of sampled areas. With
+\code{"recompute"} they are recomputed from the drawn coefficients. With
+\code{"hold"} they stay at their fitted values and only the fixed part
+\eqn{X\beta} of the census predictions moves, as in the ELL method. It has an
+effect only when \code{draw_coefficients} is \code{TRUE}. Defaults to
+\code{"recompute"}.}
 
 \item{draw_variance_components}{a logical. If \code{TRUE}, each Monte Carlo
 population draws the variance components from their sampling distribution.

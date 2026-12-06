@@ -219,3 +219,75 @@ test_that("variance component draws refit the mixture shape", {
   w1 <- vapply(fits[K == 2L], function(f) f$p[1], numeric(1))
   expect_true(any(K == 1L) || length(unique(round(w1, 6))) > 1L)
 })
+
+## insample_area_effects = "hold" ------------------------------------------------------------------------------
+
+## The ELL loop of the paper's ell_core.R, written against povmap's own functions: each replication draws beta from
+## N(beta hat, gls_vcov), shifts mu by X_pop (beta - beta hat), and runs one Monte Carlo population with the
+## in-sample area effects held at their fitted values.
+ell_reference <- function(f, pop, smp, thr, R) {
+  fw <- framework_ebp(fixed = f, pop_data = pop, pop_domains = "dom", pop_subdomains = NULL, smp_data = smp,
+    smp_domains = "dom", smp_subdomains = NULL, threshold = thr, custom_indicator = NULL, na.rm = TRUE,
+    aggregate_to = NULL, weights = "w", pop_weights = NULL, MSE_pop_weights = NULL, weights_type = "gls",
+    benchmark_level = NULL, benchmark_weights = "w", nlme_maxiter = 1000, nlme_tolerance = 1e-6, nlme_opt = "nlminb",
+    nlme_optimmethod = "BFGS", nlme_method = "REML", nlme_mstol = 1e-7, nlme_returnobject = FALSE,
+    nlme_msmaxiter = 1000, rescale_weights = TRUE, model_parameters = "fixed", data.table = FALSE,
+    indicators = "Head_Count")
+  fw$gls_error_var <- "henderson"
+  lam <- optimal_parameter(generic_opt = generic_opt, fixed = f, smp_data = fw$smp_data, smp_domains = fw$smp_domains,
+                           transformation = "no", interval = "default", framework = fw)
+  tp <- data_transformation(fixed = f, smp_data = fw$smp_data, transformation = "no", lambda = lam)
+  est <- model_par_gls(framework = fw, fixed = f, transformation_par = tp, error_var = "henderson")
+  gp <- gen_model(model_par = est, fixed = f, framework = fw, dep_var = tp$transformed_data[[all.vars(f)[1]]])
+  for (nm in c("rand_eff", "betas", "sigmau2est", "sigmae2est", "e0", "e1", "e2", "gamma", "gamma_sub")) est[[nm]] <- gp[[nm]]
+  pd <- fw$pop_data; pd[[paste0(f[2])]] <- seq_len(nrow(pd)); Xp <- model.matrix(f, pd)
+  bh <- as.numeric(est$betas); Rt <- chol(est$gls_vcov)
+  M <- NULL
+  for (r in seq_len(R)) {
+    g <- gp
+    g$mu <- gp$mu + Xp %*% (bh + as.numeric(t(Rt) %*% rnorm(length(bh))) - bh)
+    p <- monte_carlo(mixed_model = NULL, transformation = "no", transformation_par = tp, L = 1L, framework = fw,
+                     lambda = lam, shift = tp$shift, model_par = est, gen_model = g, fixed = f, Ydump = NULL)
+    M <- cbind(M, p$Head_Count)
+  }
+  m <- rowMeans(M)
+  data.frame(Domain = as.character(p$Domain), Head_Count = m, MSE_Head_Count = rowSums((M - m)^2) / (R - 1))
+}
+
+test_that("hold: coefficient draws reproduce the ELL loop of the paper (ell_core.R), and recompute does not", {
+  smp <- dat$smp; smp$ly <- log(smp$y)
+  f <- ly ~ x1 + x2; thr <- log(2.5); R <- 20
+  set.seed(4242); ref <- ell_reference(f, dat$pop, smp, thr, R)
+  run <- function(iae) {
+    set.seed(4242)
+    out <- NULL
+    utils::capture.output(out <- suppressWarnings(suppressMessages(ebp(
+      fixed = f, pop_data = dat$pop, pop_domains = "dom", smp_data = smp, smp_domains = "dom", weights = "w",
+      rescale_weights = TRUE, weights_type = "gls", transformation = "no", threshold = thr, L = R, MSE = TRUE,
+      seed = NULL, indicators = "Head_Count", uncertainty = "simulation", draw_coefficients = TRUE,
+      insample_area_effects = iae))))
+    out
+  }
+  h <- run("hold"); rc <- run("recompute")
+  m <- match(ref$Domain, as.character(h$ind$Domain))
+  expect_lt(max(abs(h$ind$Head_Count[m] - ref$Head_Count)), 1e-12)
+  expect_lt(max(abs(h$MSE$Head_Count[m] - ref$MSE_Head_Count)), 1e-12)
+  ## The same comparison fails with the area effects recomputed, so the gate is not vacuous.
+  expect_gt(max(abs(rc$ind$Head_Count[m] - ref$Head_Count)), 5e-4)
+  expect_identical(h$error_options$insample_area_effects, "hold")
+})
+
+test_that("hold changes nothing without coefficient draws", {
+  a <- ebp_opts_run(dat, household_errors = "empirical")
+  b <- ebp_opts_run(dat, household_errors = "empirical", insample_area_effects = "hold")
+  expect_identical(a$ind, b$ind)
+  expect_error(ebp_error_options(insample_area_effects = "fixed"), "insample_area_effects")
+})
+
+test_that("hold runs with empirical errors, the mixture and variance component draws", {
+  r <- ebp_opts_run(dat, MSE = TRUE, uncertainty = "simulation", household_errors = "empirical",
+                    area_effects = "mixture", draw_variance_components = TRUE, insample_area_effects = "hold")
+  expect_false(anyNA(r$ind$Head_Count))
+  m <- as.matrix(r$MSE[, -1])
+  expect_true(all(is.finite(m)) && all(m >= 0))
+})
