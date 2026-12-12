@@ -22,7 +22,7 @@ test_that("a clipped back-transformation keeps the attributes and is not an iden
   expect_identical(attr(cb, "uses_re_var"), attr(bt, "uses_re_var"))
   expect_identical(attr(cb, "unclipped")(c(-0.2, 1.3)), c(-0.2, 1.3))
   # the function carries only what it needs to the bootstrap workers
-  expect_setequal(ls(environment(cb), all.names = TRUE), c(".bt", ".lo", ".hi"))
+  expect_setequal(ls(environment(cb), all.names = TRUE), c("bt", "lo", "hi", "keep"))
 })
 
 test_that("megb(clip = TRUE) clips the unit predictions of a rate, and the default does not", {

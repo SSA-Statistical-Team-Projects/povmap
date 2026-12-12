@@ -255,15 +255,13 @@ data_info <- function(dom_name, pop, smp) {
 # Internal: a back-transformation whose output is clipped to bounds = c(lower, upper). It keeps the
 # attributes of bt (uses_re_var, errors), except that "identity" is FALSE, because a clipped
 # back-transformation is not linear (the leaves_only bootstrap then predicts every row). attr "unclipped"
-# holds bt itself. The environment is lean, because the function is sent to bootstrap workers.
+# holds bt itself. The closure's frame holds only bt, lo, hi and keep, because the function is sent to bootstrap workers.
 .megb_clip_bt <- function(bt, bounds) {
-  f <- function(hat_t, re_var = 0) pmin(pmax(.bt(hat_t, re_var), .lo), .hi)
-  environment(f) <- list2env(list(.bt = bt, .lo = bounds[1], .hi = bounds[2]), parent = getNamespace("povmap"))
-  for (a in setdiff(names(attributes(bt)), "srcref")) attr(f, a) <- attr(bt, a)
-  attr(f, "identity")  <- FALSE
-  attr(f, "clip")      <- bounds
-  attr(f, "unclipped") <- bt
-  f
+  force(bt); lo <- bounds[1]; hi <- bounds[2]; rm(bounds)
+  keep <- attributes(bt)[setdiff(names(attributes(bt)), "srcref")]
+  do.call(structure, c(list(function(hat_t, re_var = 0) pmin(pmax(bt(hat_t, re_var), lo), hi)),
+                       keep[setdiff(names(keep), c("identity", "clip", "unclipped"))],
+                       list(identity = FALSE, clip = c(lo, hi), unclipped = bt)))
 }
 
 # Internal: under transformation "no", warn when an outcome in [0, 1] (a proportion) gives domain estimates outside

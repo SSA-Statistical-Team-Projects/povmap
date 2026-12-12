@@ -379,7 +379,7 @@ replicate of the bootstrap, then use the chosen parameters. Tuning is not
 repeated in the bootstrap, so the MSE does not include the uncertainty of the
 choice. When two configurations score within about one standard error, a small
 change in the EM settings, such as \code{em_tol}, can change the choice. It costs
-about 250 extra fits with the default grid, run in parallel on
+about 225 extra fits with the default grid and search, run in parallel on
 \code{tune_cores} cores. The xgboost engine only, and it needs a fastmegb version
 with \code{megb_tune()}. Otherwise it is skipped with a message. If tuning fails,
 for example with too few sampled domains for the folds, \code{megb()} warns and
@@ -388,7 +388,10 @@ keeps the reference parameters. The choice is returned in \code{megb_model$tune}
 
 \item{tune_grid}{the grid for \code{fastmegb::megb_tune()}. \code{NULL} (default)
 uses \code{fastmegb::megb_tune_grid()}. From fastmegb's 11 Dec 2026 version it tries tree
-depths 1, 2, 3, 4 and 6 and minimum leaf weights 1, 10, 30, 50 and 100 (25 configurations).
+depths 1, 2, 3, 4 and 6 and minimum leaf weights 1, 10, 30, 50 and 100 (25 configurations),
+and from its 12 Dec 2026 version depths 1, 2, 3, 4, 6 and 8 and weights 1, 10, 30, 50, 100 and 300
+(36 configurations), searched by successive halving. Every configuration is scored on the first
+split of domains, and the reference and the 8 best on the second.
 Earlier versions tried depths 2, 3, 4 and 6 and weights 1, 10 and 30. The tuning table in
 \code{megb_model$tune} then also reports, in \code{rounds_capped}, the share of fits in which
 the boosting used all \code{nrounds} rounds without stopping early.}
