@@ -1,6 +1,14 @@
-# povmap (development): partial gradient_params lists
+# povmap 1.0.8.9003 (development): partial gradient_params lists
 
 * **Default change.** With the xgboost engine, a `gradient_params` list that sets only some settings is now completed with `fastmegb::megb_params()`. Before, the missing settings fell to xgboost's own defaults, which are depth 6, `min_child_weight` 1 and all threads. A call that set, for example, only `eta` and `nrounds` with `tune = FALSE` therefore fitted much deeper trees than intended. Such calls now give different results. Calls with `gradient_params = NULL` or a full list are unchanged. Tuning, on by default, still chooses depth and `min_child_weight`.
+# povmap 1.0.8.9002 (development): EA term in the megb bootstrap truth
+
+* **Default change.** New argument `boot_truth` of `megb()`, `"ea"` by default. The bootstrap truth of each area now adds an EA-level error. Each replicate draws an error with variance sigma_a^2 for every census EA. The area truth adds the population-weighted mean of its EAs' errors. The added variance is sigma_a^2 times the sum of the squared EA population shares. It is the full sigma_a^2 in an area with one EA and close to zero in an area with many. Before, the truth was the booster prediction plus the area effect, so an area with one or a few EAs missed how much its EAs deviate from the model. `boot_truth = "area"` keeps that bootstrap. Point estimates are the same under both.
+* The EA term needs the sampling noise of each sample row's direct value, given by the new argument `ea_noise_var`. For an EA-level model it is usually a pooled household variance divided by the EA's number of sampled households. sigma_a^2 is then estimated after the fit, by maximum likelihood, from the booster residuals, net of that noise. The new argument `ea_var` sets sigma_a^2 instead. Without either, `megb()` keeps the earlier bootstrap and says so in a message, so existing calls give the same results.
+* The new argument `ea_id` names a column that identifies census EAs in both data sets. A sampled EA then shares its error between the replicate's sample and its truth, so the error is counted once. Without `ea_id`, each population row is its own EA.
+* In a census-based simulation for Brazil and Mexico with EAs as units, the MSE intervals covered 90.3 percent of Brazilian municipalities instead of 75.7, and 95.4 percent of Mexican ones instead of 94.9. RMSE and bias were unchanged. Most Brazilian municipalities have a single EA. Mexican ones have about 98.
+* The fitted sigma_a^2 and the number of matched sampled EAs are in `boot_diag$boot_area_var$ea_term`.
+* For a household-level model, pass `ea_noise_var = 0`. Each population household is then its own EA, and the truth includes the household-level error, as in the ebp bootstrap. This matters when areas have few households. On eusilcA, with about 270 households per district, the bootstrap variance rose by about 15 percent at the median. In a full census it is close to zero.
 
 # povmap (development): follow-ups from the MEGB paper rerun
 

@@ -44,6 +44,10 @@ megb(
   arcsin_backtransform = c("exact", "plain"),
   errors = c("empirical", "normal"),
   boot_area_var = c("centred", "centred_mm"),
+  boot_truth = c("ea", "area"),
+  ea_noise_var = NULL,
+  ea_id = NULL,
+  ea_var = NULL,
   boot_synthetic = FALSE,
   ci_scale = c("original", "truncated", "logit"),
   tune = getOption("megb.tune", TRUE),
@@ -143,6 +147,35 @@ replacement, from the sampled areas' centred deviations \eqn{d_i} (weighted mean
 its cross-fitted prediction) rescaled to the standard deviation \eqn{\hat\sigma_b(MM)} with
 \eqn{\hat\sigma_b^2(MM) = \max(0, var_w(d_i) - mean_w(\hat\sigma_e^2/n_i))}; zero gives no area
 effect.}
+
+\item{boot_truth}{one of \code{"ea"} (default) or \code{"area"}. How the bootstrap world
+  builds each area's truth. Point estimates are the same under both. \code{"area"} is the
+  bootstrap used until 14 Dec 2026. The truth is the mean booster prediction plus a drawn area
+  effect. \code{"ea"} also adds an EA-level error. Each replicate draws an error with variance
+  \eqn{\sigma_a^2} for every census EA, and the area truth adds the population-weighted mean
+  of its EAs' errors. The added variance is \eqn{\sigma_a^2} times the sum of the squared EA
+  population shares. It matters in areas with one or a few EAs and fades in areas with many.
+  A sampled EA (see \code{ea_id}) shares its error with the replicate's sample draw, so it
+  is counted once. \code{"ea"} needs \code{ea_noise_var} or \code{ea_var}. Without them
+  megb uses \code{"area"} and says so in a message. The fit's EA variance is reported in
+  \code{boot_diag$boot_area_var$ea_term}.}
+
+\item{ea_noise_var}{the sampling variance of each sample row's direct value, on the model
+  (transformed) scale, for \code{boot_truth = "ea"}. Either the name of a numeric column of
+  \code{smp_data} or a single number for all rows. For an EA-level model it is usually a
+  pooled household variance divided by the EA's number of sampled households. For a model of
+  household-level data, give 0. \eqn{\sigma_a^2} is then estimated after the fit, by maximum
+  likelihood, from the booster residuals (out-of-fold where the fit kept them) under a
+  random-intercept model with error variance \eqn{\sigma_a^2 + s_j^2}, where
+  \eqn{s_j^2} is the row's noise variance. Survey weights are not used in this step.}
+
+\item{ea_id}{optional name of a column in both \code{smp_data} and \code{pop_data} that
+  identifies census EAs. Population rows with the same id form one EA. A sample row whose id
+  is in the population is that EA's sample, and its EA error is shared between the replicate's
+  sample and its truth. Each id may appear in at most one sample row. Without \code{ea_id},
+  every population row is its own EA and sampled EAs are drawn independently of the sample.}
+
+\item{ea_var}{optional \eqn{\sigma_a^2} on the model scale, used in place of the estimate.}
 
 \item{bootstrap_refit}{one of \code{"leaves_only"} (default),
 \code{"full"}, or \code{"lmm_only"}.
