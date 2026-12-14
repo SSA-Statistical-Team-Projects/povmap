@@ -1,3 +1,7 @@
+# povmap (development): partial gradient_params lists
+
+* **Default change.** With the xgboost engine, a `gradient_params` list that sets only some settings is now completed with `fastmegb::megb_params()`. Before, the missing settings fell to xgboost's own defaults, which are depth 6, `min_child_weight` 1 and all threads. A call that set, for example, only `eta` and `nrounds` with `tune = FALSE` therefore fitted much deeper trees than intended. Such calls now give different results. Calls with `gradient_params = NULL` or a full list are unchanged. Tuning, on by default, still chooses depth and `min_child_weight`.
+
 # povmap (development): follow-ups from the MEGB paper rerun
 
 * New argument `clip` of `megb()`, off by default. `clip = TRUE` clips the back-transformed unit predictions to [0, 1] before they are aggregated, for a rate or a poverty indicator modelled with `transformation = "no"`, and `clip = c(lower, upper)` sets other bounds. In a census-based simulation for Mexico and Brazil with enumeration areas as units, up to 0.08 percent of area estimates across samples fell outside [0, 1] without it. The bootstrap clips its replicate estimates and its simulated truth in the same way. The result holds the bounds in `clip` and the number of clipped unit predictions in `n_clipped`. With clipping the leaves_only bootstrap predicts every population row, because its leaf-level shortcut needs a linear back-transformation. Without `clip` nothing changes.
