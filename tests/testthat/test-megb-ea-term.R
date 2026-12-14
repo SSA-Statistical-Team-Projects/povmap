@@ -34,6 +34,19 @@ test_that("EA draws: variance sigma_a^2, shared with the sample error of a sampl
   expect_error(povmap:::.megb_ea_setup(0.002, 5, c(1, 1, 2, 3, 4), c(2, 2), 1, NULL), "at most one|one sample row")
 })
 
+test_that("EA draws: each sampled EA uses the mean and variance of its own sample errors", {
+  set.seed(4); B <- 20000
+  E <- rbind(rnorm(B, 0.01, sqrt(0.001)), rnorm(B, 0, sqrt(0.02)))   # two sampled EAs, different spreads
+  ea <- povmap:::.megb_ea_setup(0.004, n_pop = 3, pop_ea_id = c(1, 2, 3), smp_ea_id = c(1, 2),
+                                pool_sd = 1, corrected_bt = NULL, e_smp = E)
+  expect_equal(ea$lam_row, c(1, 0.2), tolerance = 0.05)
+  A <- sapply(seq_len(B), function(b) povmap:::.megb_ea_draw(ea, E[, b]))
+  expect_equal(apply(A, 1, var), rep(0.004, 3), tolerance = 0.05)
+  expect_equal(cov(A[1, ], E[1, ]), 0.001, tolerance = 0.05)   # min(sigma_a^2, v_j)
+  expect_equal(cov(A[2, ], E[2, ]), 0.004, tolerance = 0.05)
+  expect_equal(mean(A[1, ]), 0, tolerance = 1e-3)               # the pool mean is removed
+})
+
 test_that("EA draws without ea_id: every population row is its own EA", {
   ea <- povmap:::.megb_ea_setup(0.01, n_pop = 4, pop_ea_id = NULL, smp_ea_id = NULL, pool_sd = 1, corrected_bt = NULL)
   expect_equal(ea$pop_ea, 1:4); expect_equal(ea$n_matched, 0L)

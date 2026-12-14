@@ -332,11 +332,11 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
       ea_fit <- NULL; sigma_a2 <- as.numeric(ea_var)
     }
     ea_term <- .megb_ea_setup(sigma_a2, n_pop = nrow(pop_data), pop_ea_id = pop_data$.megb_ea_id, smp_ea_id = smp_data$.megb_ea_id,
-                              pool_sd = ran_obj$area_mm$pool_sd, corrected_bt = corrected_bt)
+                              pool_sd = ran_obj$area_mm$pool_sd, corrected_bt = corrected_bt, e_smp = e_smp)
     .bam$ea_term <- list(sigma_a2 = sigma_a2, source = if (is.null(ea_fit)) "ea_var" else "estimated",
                          sigma_u2_ea_fit = if (is.null(ea_fit)) NA_real_ else ea_fit$sigma_u2,
                          n_ea_pop = ea_term$n_ea, n_sampled_ea_matched = ea_term$n_matched,
-                         lambda = ea_term$lambda)
+                         lambda_mean = ea_term$lambda)
     if (!(sigma_a2 > 0)) ea_term <- NULL
   }
 

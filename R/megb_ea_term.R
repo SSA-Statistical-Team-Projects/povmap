@@ -9,8 +9,10 @@
 #
 # A sampled EA (a sample row whose ea_id is in the population) already carries an EA-level error in the
 # replicate's sample draw, e*_j. Its a_j is drawn from its distribution given e*_j,
-#   a_j = lambda e*_j + sqrt(sigma_a^2 (1 - lambda)) z_j,  lambda = min(1, sigma_a^2 / Var(e*)),
-# so Var(a_j) = sigma_a^2 and Cov(a_j, e*_j) = sigma_a^2, and the EA error is counted once. The sample
+#   a_j = lambda_j (e*_j - m_j) + sqrt(sigma_a^2 - lambda_j^2 v_j) z_j,  lambda_j = min(1, sigma_a^2 / v_j),
+# with m_j and v_j the mean and variance of row j's sample errors across the replicates (each sampled EA
+# draws from its own area's residuals, whose spread differs from area to area). Then Var(a_j) = sigma_a^2
+# and Cov(a_j, e*_j) = min(sigma_a^2, v_j) for every sampled EA, and the EA error is counted once. The sample
 # draws, the point fit and the replicate estimates are unchanged. Only the truth changes.
 #
 # sigma_a^2 is the between-EA variance net of the sampling noise of each sample row's direct value
@@ -76,9 +78,10 @@
 # Internal: everything the bootstrap needs for the EA term, built once in mse_megb() before the replicates.
 #  sigma_a2: the EA variance; pop_ea: index of each population row's EA (1..n_ea); n_ea: number of census EAs;
 #  smp_match: for each sample row, its census EA index (NA when the row has no ea_id or its EA is not in the
-#  population); lambda: the share of e*_j a sampled EA's a_j takes; re_shift: the change to the
+#  population); e_smp: the sample errors (rows x replicates), whose row means and variances give each
+#  sampled EA's m_j, v_j and lambda_j (a single pool_sd for all when fewer than 2 replicates); re_shift: the change to the
 #  back-transformation's variance term for the truth cells (the EA part is drawn explicitly).
-.megb_ea_setup <- function(sigma_a2, n_pop, pop_ea_id, smp_ea_id, pool_sd, corrected_bt) {
+.megb_ea_setup <- function(sigma_a2, n_pop, pop_ea_id, smp_ea_id, pool_sd, corrected_bt, e_smp = NULL) {
   if (is.null(pop_ea_id)) {
     pop_ea <- seq_len(n_pop); ea_lev <- NULL
   } else {
@@ -93,15 +96,22 @@
       stop("ea_id: each sampled EA must be one sample row (an EA-level model). Some ea_id values repeat in smp_data.")
     smp_match <- match(ids, ea_lev)
   }
-  pv <- if (is.finite(pool_sd) && pool_sd > 0) pool_sd^2 else NA_real_
-  lambda <- if (is.na(pv)) 0 else min(1, sigma_a2 / pv)
+  n_smp <- length(smp_ea_id)
+  if (!is.null(e_smp) && NCOL(e_smp) >= 2L) {
+    m_row <- rowMeans(e_smp); v_row <- apply(e_smp, 1, stats::var)
+  } else {
+    m_row <- rep(0, n_smp); v_row <- rep(if (is.finite(pool_sd)) pool_sd^2 else 0, n_smp)
+  }
+  lam_row <- ifelse(v_row > 0, pmin(1, sigma_a2 / v_row), 0)
+  sd_row  <- sqrt(pmax(sigma_a2 - lam_row^2 * v_row, 0))
+  lambda  <- if (n_smp) mean(lam_row) else 0
   re_shift <- 0
   if (isTRUE(attr(corrected_bt, "uses_re_var")) && sigma_a2 > 0) {
     s2bt <- .megb_bt_sigma2(corrected_bt)
     re_shift <- if (is.numeric(s2bt) && length(s2bt) == 1L && is.finite(s2bt)) -min(sigma_a2, s2bt) else 0
   }
   list(sigma_a2 = sigma_a2, pop_ea = pop_ea, n_ea = n_ea, smp_match = smp_match, lambda = lambda,
-       re_shift = re_shift, n_matched = if (is.null(smp_match)) 0L else sum(!is.na(smp_match)))
+       m_row = m_row, lam_row = lam_row, sd_row = sd_row, re_shift = re_shift, n_matched = if (is.null(smp_match)) 0L else sum(!is.na(smp_match)))
 }
 
 # Internal: the EA errors of every population row in replicate b. e_b: the replicate's sample errors e*
@@ -110,7 +120,7 @@
   a <- stats::rnorm(ea$n_ea, sd = sqrt(ea$sigma_a2))
   if (ea$n_matched > 0L) {
     m <- which(!is.na(ea$smp_match))
-    a[ea$smp_match[m]] <- ea$lambda * e_b[m] + sqrt(ea$sigma_a2 * (1 - ea$lambda)) * stats::rnorm(length(m))
+    a[ea$smp_match[m]] <- ea$lam_row[m] * (e_b[m] - ea$m_row[m]) + ea$sd_row[m] * stats::rnorm(length(m))
   }
   a[ea$pop_ea]
 }
