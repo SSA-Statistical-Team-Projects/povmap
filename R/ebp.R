@@ -247,6 +247,27 @@
 #' @param model_parameters deprecated and ignored. Its only working value was
 #' \code{"fixed"}, which is what \code{ebp} always does. Use \code{draw_coefficients}
 #' and \code{draw_variance_components} to draw the model parameters.
+#' @param ea_noise_var for EA-level data, where each unit is an enumeration area (EA) and
+#' its response is the EA's direct estimate. The sampling variance of each sample row's direct
+#' value on the transformed scale, as the name of a numeric column of \code{smp_data} or a single
+#' number. For example, a pooled household variance divided by the EA's number of sampled
+#' households, which is about 1/(4 n_j) for a rate under the arcsin transformation. Giving it
+#' turns on an EA term in the parametric bootstrap. The fitted unit error variance then splits
+#' into a between-EA variance \eqn{\sigma_a^2} and the sampling noise \eqn{s_j^2}. Census EAs
+#' draw truth errors with variance \eqn{\sigma_a^2} only, and each bootstrap sample row gets an
+#' EA error plus independent noise with variance \eqn{s_j^2}. \eqn{\sigma_a^2} is estimated by
+#' maximum likelihood from the fit's marginal residuals, under a random intercept by area with
+#' error variance \eqn{\sigma_a^2 + s_j^2}, without weights. It is returned in \code{ea_term}.
+#' Point estimates are unchanged. Needs \code{MSE = TRUE}, the parametric bootstrap, a one-fold
+#' model, normal household errors and no \code{MSE_pop_weights}. Defaults to \code{NULL}, the
+#' usual bootstrap.
+#' @param ea_id optional name of a column in both \code{smp_data} and \code{pop_data} that
+#' identifies census EAs, for \code{ea_noise_var}. A sample row whose id is in the population then
+#' shares its EA error with that census EA in each bootstrap replicate. Each id may appear in at
+#' most one sample row. Without it, every population row is its own EA and the sample rows draw
+#' their EA errors independently.
+#' @param ea_var optional \eqn{\sigma_a^2} on the transformed scale, used with
+#' \code{ea_noise_var} in place of the estimate.
 #' @return An object of class "ebp", "povmap" that provides estimators for
 #' regional disaggregated indicators and optionally corresponding MSE estimates.
 #' Several generic functions have methods for the returned object. For a full
@@ -428,7 +449,10 @@ ebp <- function(fixed,
                 uncertainty = "bootstrap",
                 data.table=FALSE,
                 indicators = NULL,
-                model_parameters = NULL
+                model_parameters = NULL,
+                ea_noise_var = NULL,
+                ea_id = NULL,
+                ea_var = NULL
                 ) {
  
    start.time <- Sys.time()
@@ -477,6 +501,15 @@ ebp <- function(fixed,
     smp_subdomains = smp_subdomains, pop_subdomains = pop_subdomains,
     MSE_pop_weights = MSE_pop_weights, data.table = data.table, benchmark = benchmark
   )
+  ea_on <- !is.null(ea_noise_var)
+  if (!ea_on && (!is.null(ea_var) || !is.null(ea_id)))
+    stop("ea_var and ea_id need ea_noise_var: the bootstrap sample of an EA-level model needs each EA's sampling noise.")
+  if (ea_on || !is.null(ea_id)) {
+    .megb_check_ea_args(ea_noise_var, ea_id, ea_var, smp_data, pop_data)
+    .ebp_check_ea_setting(ea_on, MSE = MSE, boot_type = boot_type, smp_subdomains = smp_subdomains,
+                          pop_subdomains = pop_subdomains, MSE_pop_weights = MSE_pop_weights,
+                          household_errors = household_errors, uncertainty = uncertainty)
+  }
   if (identical(weights_type, "gls") && isTRUE(MSE) && identical(boot_type, "wild")) {
     stop("boot_type = \"wild\" needs the nlme fit and is not available with weights_type = \"gls\".")
   }
@@ -542,7 +575,9 @@ ebp <- function(fixed,
     rescale_weights = rescale_weights,
     model_parameters = "fixed",
     data.table=data.table,
-    indicators=indicators 
+    indicators=indicators,
+    ea_vars_smp = if (ea_on) c(if (is.character(ea_noise_var)) ea_noise_var, ea_id) else NULL,
+    ea_vars_pop = if (ea_on) ea_id else NULL
   )
 
 
@@ -623,6 +658,8 @@ ebp <- function(fixed,
 
     # uncertainty = "simulation": the variance across the L Monte Carlo populations (point_estimation.R).
     # Otherwise the parametric bootstrap, which can be found in script mse_estimation.R.
+    # ea_noise_var / ea_var: the EA term of the bootstrap (R/ebp_ea_term.R), set up once from the point fit.
+    if (ea_on) framework$ea_term <- .ebp_ea_setup(framework, point_estim, ea_noise_var, ea_id, ea_var)
     mse_estimates <- if (identical(ebp_opts$uncertainty, "simulation")) sim_var else parametric_bootstrap(
       framework = framework,
       point_estim = point_estim,
@@ -676,6 +713,8 @@ ebp <- function(fixed,
       error_options = ebp_opts[c("household_errors", "area_effects", "max_components",
                                  "draw_coefficients", "draw_variance_components", "uncertainty")]
     )
+    if (!is.null(framework$ea_term))
+      ebp_out$ea_term <- framework$ea_term[c("sigma_a2", "source", "sigma_u2_ea_fit", "n_ea_pop", "n_sampled_ea_matched")]
   } else {
     ebp_out <- list(
       ind = point_estim$ind,

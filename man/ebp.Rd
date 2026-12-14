@@ -54,7 +54,10 @@ ebp(
   uncertainty = "bootstrap",
   data.table = FALSE,
   indicators = NULL,
-  model_parameters = NULL
+  model_parameters = NULL,
+  ea_noise_var = NULL,
+  ea_id = NULL,
+  ea_var = NULL
 )
 }
 \arguments{
@@ -337,6 +340,30 @@ Defaults to NULL, which selects all indicators.}
 \item{model_parameters}{deprecated and ignored. Its only working value was
 \code{"fixed"}, which is what \code{ebp} always does. Use \code{draw_coefficients}
 and \code{draw_variance_components} to draw the model parameters.}
+
+\item{ea_noise_var}{for EA-level data, where each unit is an enumeration area (EA) and
+its response is the EA's direct estimate. The sampling variance of each sample row's direct
+value on the transformed scale, as the name of a numeric column of \code{smp_data} or a single
+number. For example, a pooled household variance divided by the EA's number of sampled
+households, which is about 1/(4 n_j) for a rate under the arcsin transformation. Giving it
+turns on an EA term in the parametric bootstrap. The fitted unit error variance then splits
+into a between-EA variance \eqn{\sigma_a^2} and the sampling noise \eqn{s_j^2}. Census EAs
+draw truth errors with variance \eqn{\sigma_a^2} only, and each bootstrap sample row gets an
+EA error plus independent noise with variance \eqn{s_j^2}. \eqn{\sigma_a^2} is estimated by
+maximum likelihood from the fit's marginal residuals, under a random intercept by area with
+error variance \eqn{\sigma_a^2 + s_j^2}, without weights. It is returned in \code{ea_term}.
+Point estimates are unchanged. Needs \code{MSE = TRUE}, the parametric bootstrap, a one-fold
+model, normal household errors and no \code{MSE_pop_weights}. Defaults to \code{NULL}, the
+usual bootstrap.}
+
+\item{ea_id}{optional name of a column in both \code{smp_data} and \code{pop_data} that
+identifies census EAs, for \code{ea_noise_var}. A sample row whose id is in the population then
+shares its EA error with that census EA in each bootstrap replicate. Each id may appear in at
+most one sample row. Without it, every population row is its own EA and the sample rows draw
+their EA errors independently.}
+
+\item{ea_var}{optional \eqn{\sigma_a^2} on the transformed scale, used with
+\code{ea_noise_var} in place of the estimate.}
 
 \item{data.table}{a logical indicating if the Monte-Carlo simulations should be conducted using
 vectorized \pkg{data.table} code instead of a loop. This is faster if there is sufficient memory.

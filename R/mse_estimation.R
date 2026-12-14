@@ -318,7 +318,8 @@ mse_estim_once <- function(framework,
       model_par = model_par,
       lambda = lambda,
       shift = shift,
-      vu_tmp = vu_tmp
+      vu_tmp = vu_tmp,
+      a_ea = if (is.null(framework$MSE_pop_weights)) superpop$a_ea else NULL
     )
   }
 
@@ -553,7 +554,7 @@ superpopulation <- function(framework, model_par, gen_model, lambda, shift,
  
     # superpopulation individual errors
     eps <- vector(length = framework$N_pop)
-    if (!identical(framework$ebp_opts$household_errors, "empirical")) {
+    if (!identical(framework$ebp_opts$household_errors, "empirical") && is.null(framework$ea_term)) {
     eps[framework$obs_dom] <- rnorm(
       sum(framework$obs_dom), 0,
       sqrt(model_par$sigmae2est)
@@ -569,6 +570,12 @@ superpopulation <- function(framework, model_par, gen_model, lambda, shift,
   ## household_errors = "empirical": the superpopulation's household errors come from the residual pool.
   if (identical(framework$ebp_opts$household_errors, "empirical")) {
     eps <- ebp_unit_errors(framework, model_par, framework$N_pop)
+  }
+  ## ebp(ea_noise_var): census EA errors with the between-EA variance sigma_a2 only (R/ebp_ea_term.R).
+  a_ea <- NULL
+  if (!is.null(framework$ea_term)) {
+    a_ea <- stats::rnorm(framework$ea_term$n_ea, 0, sqrt(framework$ea_term$sigma_a2))
+    eps <- a_ea[framework$ea_term$pop_ea]
   }
  
   
@@ -590,7 +597,7 @@ superpopulation <- function(framework, model_par, gen_model, lambda, shift,
   )
   Y_pop_b[!is.finite(Y_pop_b)] <- 0
 
-  return(list(pop_income_vector = Y_pop_b, vu_tmp = vu_tmp))
+  return(list(pop_income_vector = Y_pop_b, vu_tmp = vu_tmp, a_ea = a_ea))
 }
 
 
@@ -646,9 +653,10 @@ superpopulation_2f <- function(framework, model_par, gen_model, lambda, shift,
 # Bootstrap function -----------------------------------------------------------
 
 bootstrap_par <- function(fixed, transformation, framework, model_par, lambda,
-                          shift, vu_tmp) {
+                          shift, vu_tmp, a_ea = NULL) {
   # Bootstrap sample individual error term (from the residual pool under household_errors = "empirical")
-  eps <- if (identical(framework$ebp_opts$household_errors, "empirical"))
+  eps <- if (!is.null(framework$ea_term)) .ebp_ea_sample_errors(framework$ea_term, a_ea) else
+    if (identical(framework$ebp_opts$household_errors, "empirical"))
     ebp_unit_errors(framework, model_par, framework$N_smp) else
     rnorm(framework$N_smp, 0, sqrt(model_par$sigmae2est))
   # Bootstrap sample random effect
