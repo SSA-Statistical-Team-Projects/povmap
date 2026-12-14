@@ -231,7 +231,8 @@ fastmegb.}
 \item{gradient_params}{named list of gradient boosting hyperparameters passed
 to the chosen \code{gbm_engine}. When \code{NULL}, engine defaults are
 used. For XGBoost these are the defaults of the installed fastmegb package,
-\code{fastmegb::megb_params()}, so they follow that package. The relevant
+\code{fastmegb::megb_params()}, so they follow that package. A list that sets only
+some settings is completed with these defaults. The relevant
 names are \code{eta}, \code{nrounds}, \code{max_depth}, \code{subsample},
 \code{nthread}, etc.}
 
