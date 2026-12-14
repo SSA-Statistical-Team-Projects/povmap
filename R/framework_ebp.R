@@ -11,7 +11,8 @@ framework_ebp <- function(fixed, pop_data, pop_domains, pop_subdomains, smp_data
                           MSE_pop_weights, weights_type, benchmark_level,
                           benchmark_weights,nlme_maxiter, nlme_tolerance,
                           nlme_opt, nlme_optimmethod, nlme_method, nlme_mstol,
-                          nlme_returnobject, nlme_msmaxiter, rescale_weights,model_parameters,data.table,indicators) {
+                          nlme_returnobject, nlme_msmaxiter, rescale_weights,model_parameters,data.table,indicators,
+                          ea_vars_smp = NULL, ea_vars_pop = NULL) {
 
   # Reduction of number of variables
   mod_vars <- all.vars(fixed)
@@ -36,6 +37,9 @@ framework_ebp <- function(fixed, pop_data, pop_domains, pop_subdomains, smp_data
   if (!is.null(MSE_pop_weights)) {
   pop_vars <- c(pop_vars,MSE_pop_weights)
   }
+  # ebp(ea_noise_var, ea_id): the EA columns of the EA term in the bootstrap (none when it is off)
+  if (length(ea_vars_smp)) smp_vars <- unique(c(smp_vars, ea_vars_smp))
+  if (length(ea_vars_pop)) pop_vars <- unique(c(pop_vars, ea_vars_pop))
   if (min(smp_vars %in% colnames(smp_data))==0) {
     stop(strwrap(prefix = " ", initial = "",
                 paste0(smp_vars[smp_vars %in% colnames(smp_data)==F]))," are not in the sample dataset")
