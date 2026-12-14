@@ -17,8 +17,9 @@
 # (ea_noise_var, s_j^2, for example a pooled household variance over the EA's household count). It is
 # estimated after the fit, by maximum likelihood, from the booster residuals r_j = y_j - f(x_j)
 # (out-of-fold when the fit kept them) under r_j = mu + u_d + e_j, Var(u_d) = sigma_u^2,
-# Var(e_j) = (sigma_a^2 + s_j^2) / w_j, with w_j the survey weights rescaled to mean 1 within each area
-# (unit weights without survey weights), as in the fit's random-effect model.
+# Var(e_j) = sigma_a^2 + s_j^2. The survey weights are not used here, as in the research fit ("pooled I"),
+# whose error variance dropped them. (Weights w_j, rescaled to mean 1 within each area, give
+# Var(e_j) = (sigma_a^2 + s_j^2) / w_j.)
 
 # Profile log-likelihood (ML) of the random-intercept model above, for given variances.
 .megb_ea_loglik <- function(sigma_u2, sigma_a2, r, s2, w, f) {

@@ -326,7 +326,7 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
       if (is.null(s2_row) || length(s2_row) != length(Y))
         stop("boot_truth = \"ea\" needs ea_noise_var or ea_var.")
       r_ea <- Y - (if (!is.null(gb_cf)) gb_cf else gb_smp)
-      ea_fit <- .megb_ea_sigma2(r_ea, smp_data[[dom_name]], s2_row, smp_weights_vec)
+      ea_fit <- .megb_ea_sigma2(r_ea, smp_data[[dom_name]], s2_row)   # unweighted, as the research fit (pooled I)
       sigma_a2 <- ea_fit$sigma_a2
     } else {
       ea_fit <- NULL; sigma_a2 <- as.numeric(ea_var)

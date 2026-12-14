@@ -247,9 +247,8 @@
 #'   pooled household variance divided by the EA's number of sampled households. For a model of
 #'   household-level data, give 0. \eqn{\sigma_a^2} is then estimated after the fit, by maximum
 #'   likelihood, from the booster residuals (out-of-fold where the fit kept them) under a
-#'   random-intercept model with error variance \eqn{(\sigma_a^2 + s_j^2) / w_j}, where
-#'   \eqn{s_j^2} is the row's noise variance and \eqn{w_j} its survey weight rescaled to mean 1
-#'   within the area.
+#'   random-intercept model with error variance \eqn{\sigma_a^2 + s_j^2}, where
+#'   \eqn{s_j^2} is the row's noise variance. Survey weights are not used in this step.
 #' @param ea_id optional name of a column in both \code{smp_data} and \code{pop_data} that
 #'   identifies census EAs. Population rows with the same id form one EA. A sample row whose id
 #'   is in the population is that EA's sample, and its EA error is shared between the replicate's
