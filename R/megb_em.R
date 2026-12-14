@@ -64,6 +64,9 @@ input_checks_megb <- function(Y, X, dom_name, smp_data, pop_data,
   }
 
   checkmate::assert_list(gradient_params, names = "named")
+  # xgboost: settings missing from a partial list take fastmegb's defaults, not xgboost's own (depth 6,
+  # min_child_weight 1, all threads). Before 14 Dec 2026 a partial list was passed through as given.
+  if (gbm_engine == "xgboost") gradient_params <- .megb_fill_params(gradient_params)
   checkmate::assert_flag(na.rm)
   checkmate::assert_integerish(seed, lower = 1, null.ok = TRUE)
   checkmate::assert_integerish(bootstrap_cores, lower = 0)
@@ -385,4 +388,15 @@ megb_em <- function(Y, X, dom_name, smp_data, pop_data,
                    gb_smp_crossfit     = cf$gb_smp,
                    oof_max_abs_diff    = if (is.null(model$oof_prediction)) NA_real_
                                          else max(abs(cf$gb_smp - model$oof_prediction))))
+}
+
+# Internal: a partial xgboost parameter list completed with fastmegb::megb_params(). A default is skipped
+# when the list already sets it under an alias (learning_rate for eta, nround for nrounds, n_jobs for nthread).
+.megb_fill_params <- function(params) {
+  .require_fastmegb()
+  def <- fastmegb::megb_params()
+  alias <- list(eta = "learning_rate", nrounds = "nround", nthread = "n_jobs")
+  have <- names(params)
+  keep <- vapply(names(def), function(n) !(n %in% have) && !any(alias[[n]] %in% have), logical(1))
+  c(params, def[keep])
 }
