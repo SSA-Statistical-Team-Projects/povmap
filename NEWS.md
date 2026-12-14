@@ -1,6 +1,7 @@
 # povmap 1.0.8.9003 (development): partial gradient_params lists
 
 * **Default change.** With the xgboost engine, a `gradient_params` list that sets only some settings is now completed with `fastmegb::megb_params()`. Before, the missing settings fell to xgboost's own defaults, which are depth 6, `min_child_weight` 1 and all threads. A call that set, for example, only `eta` and `nrounds` with `tune = FALSE` therefore fitted much deeper trees than intended. Such calls now give different results. Calls with `gradient_params = NULL` or a full list are unchanged. Tuning, on by default, still chooses depth and `min_child_weight`.
+
 # povmap 1.0.8.9002 (development): EA term in the megb bootstrap truth
 
 * **Default change.** New argument `boot_truth` of `megb()`, `"ea"` by default. The bootstrap truth of each area now adds an EA-level error. Each replicate draws an error with variance sigma_a^2 for every census EA. The area truth adds the population-weighted mean of its EAs' errors. The added variance is sigma_a^2 times the sum of the squared EA population shares. It is the full sigma_a^2 in an area with one EA and close to zero in an area with many. Before, the truth was the booster prediction plus the area effect, so an area with one or a few EAs missed how much its EAs deviate from the model. `boot_truth = "area"` keeps that bootstrap. Point estimates are the same under both.
