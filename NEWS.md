@@ -5,6 +5,7 @@
 * The new argument `ea_id` names a column that identifies census EAs in both data sets. A sampled EA then shares its error between the replicate's sample and its truth, so the error is counted once. Without `ea_id`, each population row is its own EA.
 * In a census-based simulation for Brazil and Mexico with EAs as units, the MSE intervals covered 90.3 percent of Brazilian municipalities instead of 75.7, and 95.4 percent of Mexican ones instead of 94.9. RMSE and bias were unchanged. Most Brazilian municipalities have a single EA. Mexican ones have about 98.
 * The fitted sigma_a^2 and the number of matched sampled EAs are in `boot_diag$boot_area_var$ea_term`.
+* For a household-level model, pass `ea_noise_var = 0`. Each population household is then its own EA, and the truth includes the household-level error, as in the ebp bootstrap. This matters when areas have few households. On eusilcA, with about 270 households per district, the bootstrap variance rose by about 15 percent at the median. In a full census it is close to zero.
 
 # povmap (development): follow-ups from the MEGB paper rerun
 
