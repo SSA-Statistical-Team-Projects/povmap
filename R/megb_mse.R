@@ -25,6 +25,8 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
                      predict_unsampled = "full",
                      bench_star = NULL,
                      boot_area_var = "centred",
+                     boot_truth = "area",
+                     ea_var = NULL,
                      boot_synthetic = FALSE,
                      em_stop = "plateau",
                      em_combine = "average",
@@ -311,6 +313,33 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
   }
   tau_star      <- gb_pop_d_mean + u_d_star    # broadcasts: D × B (transformed scale)
 
+  # ── EA term of the truth (boot_truth = "ea", see R/megb_ea_term.R) ──
+  # Each replicate draws an error for every census EA and adds the population-weighted mean of the area's
+  # EA errors to its truth. Sampled EAs (ea_id) share their error with the replicate's sample draw e*.
+  # Own RNG stream (seed + 3000017), the global stream is restored, so every other draw is unchanged.
+  ea_term <- NULL
+  if (identical(boot_truth, "ea")) {
+    if (!is.null(getOption("povmap.boot_ea.var")) || isTRUE(getOption("povmap.boot_ea.eta_draw", FALSE)))
+      stop("boot_truth = \"ea\" adds the EA term itself. Set boot_truth = \"area\" to use the povmap.boot_ea.* options.")
+    if (is.null(ea_var)) {
+      s2_row <- smp_data$.megb_ea_s2
+      if (is.null(s2_row) || length(s2_row) != length(Y))
+        stop("boot_truth = \"ea\" needs ea_noise_var or ea_var.")
+      r_ea <- Y - (if (!is.null(gb_cf)) gb_cf else gb_smp)
+      ea_fit <- .megb_ea_sigma2(r_ea, smp_data[[dom_name]], s2_row, smp_weights_vec)
+      sigma_a2 <- ea_fit$sigma_a2
+    } else {
+      ea_fit <- NULL; sigma_a2 <- as.numeric(ea_var)
+    }
+    ea_term <- .megb_ea_setup(sigma_a2, n_pop = nrow(pop_data), pop_ea_id = pop_data$.megb_ea_id, smp_ea_id = smp_data$.megb_ea_id,
+                              pool_sd = ran_obj$area_mm$pool_sd, corrected_bt = corrected_bt)
+    .bam$ea_term <- list(sigma_a2 = sigma_a2, source = if (is.null(ea_fit)) "ea_var" else "estimated",
+                         sigma_u2_ea_fit = if (is.null(ea_fit)) NA_real_ else ea_fit$sigma_u2,
+                         n_ea_pop = ea_term$n_ea, n_sampled_ea_matched = ea_term$n_matched,
+                         lambda = ea_term$lambda)
+    if (!(sigma_a2 > 0)) ea_term <- NULL
+  }
+
   # ── tau_star on the ORIGINAL scale: per-cell back-transform, then aggregate ──
   # Mirror the reported point estimate's order exactly (megb.R: corrected_bt is
   # applied to each population cell's transformed prediction, then the cells are
@@ -331,7 +360,23 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
     re_truth <- -.ea_var / N_t[pop_dom_idx]
   }
   tau_star_orig_pc <- NULL
-  if (!is.null(corrected_bt)) {
+  if (!is.null(ea_term)) {
+    # One replicate at a time, so no population-by-B matrix is kept: the EA errors of replicate b enter the
+    # transformed-scale truth (weighted domain mean) and the original-scale truth (per cell, then aggregated).
+    # The back-transformation's variance term drops sigma_a^2 (re_shift), since that part is now drawn.
+    .had4 <- exists(".Random.seed", envir = globalenv(), inherits = FALSE); if (.had4) .old_seed4 <- get(".Random.seed", envir = globalenv())
+    set.seed((if (is.null(seed)) 1L else as.integer(seed)) + 3000017L)
+    ea_add <- matrix(0, nrow = length(domains), ncol = B)
+    if (!is.null(corrected_bt)) tau_star_orig_pc <- matrix(NA_real_, nrow = length(domains), ncol = B)
+    for (b in seq_len(B)) {
+      a_b <- .megb_ea_draw(ea_term, e_smp[, b])
+      ea_add[, b] <- agg_dom(a_b)
+      if (!is.null(corrected_bt))
+        tau_star_orig_pc[, b] <- agg_dom(corrected_bt(gb_pop_vec + u_d_star[pop_dom_idx, b] + a_b, re_truth + ea_term$re_shift))
+    }
+    if (.had4) assign(".Random.seed", .old_seed4, envir = globalenv()) else rm(".Random.seed", envir = globalenv())
+    tau_star <- tau_star + ea_add
+  } else if (!is.null(corrected_bt)) {
     tau_star_orig_pc <- vapply(seq_len(B), function(b) {
       cell_orig <- corrected_bt(gb_pop_vec + u_d_star[pop_dom_idx, b], re_truth)
       agg_dom(cell_orig)
