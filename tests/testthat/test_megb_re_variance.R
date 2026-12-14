@@ -67,7 +67,7 @@ test_that("megb runs with the random-effect variance correction, point estimate 
   pop$y <- exp(0.4 * pop$x1 + u + rnorm(nrow(pop), 0, 0.4))
   pop$p <- plogis(0.5 * pop$x1 + u + rnorm(nrow(pop), 0, 0.3))
   smp <- do.call(rbind, lapply(split(pop, pop$dom)[1:11], function(d) d[sample(nrow(d), n_smp), ]))
-  gp <- list(eta = 0.3, max_depth = 2, subsample = 1, nrounds = 30)
+  gp <- list(eta = 0.3, max_depth = 2, min_child_weight = 1, subsample = 1, nrounds = 30)
   for (cfg in list(list(f = y ~ x1, tr = "log"), list(f = p ~ x1, tr = "arcsin"))) {
     m <- suppressMessages(suppressWarnings(megb(
       fixed = update(cfg$f, . ~ x1 + x2), smp_data = smp, pop_data = pop[, c("dom", "x1", "x2", "w")], pop_weights = "w",
@@ -120,6 +120,7 @@ test_that(".megb_re_var computes the random-effect variance only for log, log.sh
 # still comparable, because the bootstrap world of that build ("legacy") was removed.
 # Since the fastmegb package does the fit, the old EM is em_stop = "tolerance" with em_combine = "last". Its
 # random-effect step solves the same likelihood as lme4 to about 1e-10, so the match is to 1e-5, not bit for bit.
+# The fixture predates the completion of partial gradient_params lists (14 Dec 2026), so its list sets min_child_weight = 1, xgboost's own default.
 test_that("megb(transformation = 'no' / 'logistic') matches the b64e60a fixture", {
   fx <- testthat::test_path("fixtures", "megb_identity_b64e60a.rds")
   skip_if_not(file.exists(fx), "fixture missing")
@@ -132,7 +133,7 @@ test_that("megb(transformation = 'no' / 'logistic') matches the b64e60a fixture"
   for (cfg in list(list(f = y ~ x1 + x2, tr = "no"), list(f = p ~ x1 + x2, tr = "logistic"))) {
     m <- suppressMessages(suppressWarnings(megb(fixed = cfg$f, smp_data = smp, pop_data = pop[, c("dom", "x1", "x2", "w")],
       pop_weights = "w", domains = "dom", transformation = cfg$tr, mse = TRUE, B = 3, bootstrap_refit = "lmm_only",
-      na.rm = FALSE, seed = 5, gradient_params = list(eta = 0.3, max_depth = 2, subsample = 1, nrounds = 30),
+      na.rm = FALSE, seed = 5, gradient_params = list(eta = 0.3, max_depth = 2, min_child_weight = 1, subsample = 1, nrounds = 30),
       em_stop = "tolerance", em_combine = "last", em_maxit = 25L)))   # the fixture's EM cap (the default until 11 Dec 2026)
     expect_equal(m$ind, ref[[cfg$tr]]$ind, tolerance = 1e-5)
     # var and CI of the fixture come from the "legacy" bootstrap world, removed on 9 Dec 2026, so only the point
