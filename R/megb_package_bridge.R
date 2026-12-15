@@ -71,7 +71,7 @@ predict.povmap_ri <- function(object, newdata = NULL, allow.new.levels = TRUE, .
 # em_gb_lmm (options povmap.megb.cv_group_map and povmap.boot_ea.consist) have
 # no counterpart in the fastmegb package.
 .megb_control <- function(cv_folds, early_stopping, cv_nfold, keep_fold_models,
-                          em_maxit, em_tol, em_stop, em_combine) {
+                          em_maxit, em_tol, em_stop, em_combine, n_bag = 1L) {
   .require_fastmegb()
   if (!is.null(getOption("povmap.megb.cv_group_map")))
     stop("options(povmap.megb.cv_group_map) is not supported: megb fits now use the fastmegb package.")
@@ -84,6 +84,12 @@ predict.povmap_ri <- function(object, newdata = NULL, allow.new.levels = TRUE, .
                keep_fold_models = isTRUE(keep_fold_models),
                em_stop = em_stop, combine = em_combine)
   if (!is.null(em_tol)) args$em_tol <- em_tol
+  # n_bag is always passed to a fastmegb that has it (its own default is 5), so
+  # povmap decides the number of runs. Older versions fit one run.
+  if ("n_bag" %in% names(formals(fastmegb::megb_control))) args$n_bag <- as.integer(n_bag)
+  else if (!identical(as.integer(n_bag), 1L))
+    stop("n_bag = ", n_bag, " needs a fastmegb version with megb_control(n_bag = ) ",
+         "(15 Dec 2026 or later). Use n_bag = 1 with the installed version.", call. = FALSE)
   do.call(fastmegb::megb_control, args)
 }
 
@@ -139,7 +145,10 @@ predict.povmap_ri <- function(object, newdata = NULL, allow.new.levels = TRUE, .
 # Other engines use em_gb_lmm, whose random-effect step is fastmegb::ri_lmm().
 .megb_point_fit <- function(Y, X, data, dom_name, cov_names, gradient_params, gbm_engine,
                             weights, cv_folds, early_stopping, cv_nfold, keep_fold_models,
-                            em_maxit, em_tol, em_stop = "plateau", em_combine = "average", ...) {
+                            em_maxit, em_tol, em_stop = "plateau", em_combine = "average",
+                            n_bag = 1L, ...) {
+  if (gbm_engine != "xgboost" && !identical(as.integer(n_bag), 1L))
+    stop("n_bag > 1 is implemented for gbm_engine = \"xgboost\" only.", call. = FALSE)
   if (gbm_engine != "xgboost")
     return(em_gb_lmm(Y = Y, X = X, formula_random_effects = paste0("(1|", dom_name, ")"),
                      data = data, gradient_params = gradient_params, initial_random_effects = 0,
@@ -148,10 +157,12 @@ predict.povmap_ri <- function(object, newdata = NULL, allow.new.levels = TRUE, .
                      cv_folds = cv_folds, early_stopping = early_stopping,
                      keep_fold_models = keep_fold_models, cv_nfold = cv_nfold, ...))
   ctl <- .megb_control(cv_folds, early_stopping, cv_nfold, keep_fold_models,
-                       em_maxit, em_tol, em_stop, em_combine)
+                       em_maxit, em_tol, em_stop, em_combine, n_bag)
   fit <- fastmegb::megb_fit(Y, data.matrix(X), data[[dom_name]], weights = weights,
                         params = gradient_params, control = ctl, seed = NULL)
-  last <- fit$members[[length(fit$members)]]
+  # The single-iterate fields are those of the last kept iterate of the first run
+  # of the EM. With n_bag > 1 the bootstrap builds on that run only.
+  last <- .megb_first_run_last(fit)
   lmm <- last$lmm
   lmm$dom_name <- dom_name
   class(lmm) <- c("povmap_ri", class(lmm))
@@ -218,7 +229,7 @@ predict.povmap_ri <- function(object, newdata = NULL, allow.new.levels = TRUE, .
     pf  <- stats::predict(fit, x_pop, d_pop, sampled = "full", unsampled = "full")
     pcf <- stats::predict(fit, x_pop, d_pop, sampled = "crossfit", unsampled = "full")
     pfm <- stats::predict(fit, x_pop, d_pop, sampled = "crossfit", unsampled = "foldmean")
-    last <- fit$members[[length(fit$members)]]
+    last <- .megb_first_run_last(fit)
     fold_of <- stats::setNames(rep(seq_along(last$fold_domains), lengths(last$fold_domains)),
                                unlist(last$fold_domains))
     x_smp <- data.matrix(smp_data[, cov_names, drop = FALSE])
@@ -231,4 +242,11 @@ predict.povmap_ri <- function(object, newdata = NULL, allow.new.levels = TRUE, .
   }
   list(unit_pred_smp = fit$gb_smp + re_smp, gb_smp = fit$gb_smp,
        unit_preds = unit_preds, crossfit = crossfit)
+}
+
+# The last kept iterate of the first run of the EM of a fastmegb fit (fastmegb
+# versions without n_bag have one run).
+.megb_first_run_last <- function(fit) {
+  m <- if (is.null(fit$member_bags)) fit$members else fit$members[fit$member_bags == 1L]
+  m[[length(m)]]
 }

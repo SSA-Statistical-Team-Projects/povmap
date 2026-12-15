@@ -1,3 +1,10 @@
+# povmap 1.0.8.9005 (development): bagging over cross-validation folds in megb()
+
+* **Default change.** New argument `n_bag` of `megb()`, `getOption("megb.n_bag", 5L)` by default. The EM runs `n_bag` times (fastmegb's `megb_control(n_bag = )`, from 15 Dec 2026), each run drawing its own cross-validation folds, and the point estimate averages all runs. A single fit's area estimates move with the folds alone. In census-based simulations for Mexico and Brazil (20 samples each) they moved by about 0.4 to 0.7 points between seeds, and averaging 3 runs cut that by about 40 percent. The accuracy gain was small but never negative, and 5 runs gave little more than 3.
+* Tuning uses one run, and its chosen settings serve every run. With tuning on, the extra time is a few percent. Without tuning, the point fit takes about `n_bag` times as long.
+* The bootstrap is built on the first run only, so its time is unchanged. The `"leaves_only"` bootstrap refreshes the first run's trees, the full refit fits one run per replicate, and `"lmm_only"` uses the bagged point fit. The MSE is therefore that of a single run. It approximates the MSE of the averaged estimate and likely overstates it slightly, since averaging lowers the variance.
+* `n_bag = 1` gives the results of 1.0.8.9004 exactly, draw for draw, in the point estimate and every bootstrap. Other engines than xgboost use one run. The tests set `options(megb.n_bag = 1)`.
+
 # povmap 1.0.8.9004 (development): EA term in the ebp bootstrap for EA-level data
 
 * New arguments `ea_noise_var`, `ea_id` and `ea_var` of `ebp()`, off by default. They are for EA-level data, where each unit is an EA and its response is the EA's direct estimate. There the fitted unit error variance holds the between-EA variance and the household sampling noise of each direct estimate. The default bootstrap draws every census EA's truth error with the full variance, although census EAs have no sampling noise. Its truth is therefore too dispersed and its MSE too large.

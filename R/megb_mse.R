@@ -803,7 +803,8 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
       em_maxit         = .max_iterations,
       em_tol           = .error_tolerance,
       em_stop          = .em_stop,
-      em_combine       = .em_combine
+      em_combine       = .em_combine,
+      n_bag            = 1L                 # one run of the EM per replicate (n_bag)
     )
 
     # Each replicate predicts as the point estimate does, from the replicate
