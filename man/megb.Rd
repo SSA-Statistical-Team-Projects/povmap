@@ -54,6 +54,7 @@ megb(
   tune_grid = NULL,
   tune_cores = NULL,
   clip = FALSE,
+  n_bag = getOption("megb.n_bag", 5L),
   ...
 )
 }
@@ -433,6 +434,20 @@ the boosting used all \code{nrounds} rounds without stopping early.}
 \item{tune_cores}{number of cores for tuning. \code{NULL} (default) uses
 \code{getOption("fastmegb.tune_cores")} and otherwise up to 8 cores, one fewer
 than the machine has. The result does not depend on it.}
+
+\item{n_bag}{number of runs of the EM whose predictions are averaged (bagging over the
+random cross-validation folds, fastmegb \code{megb_control(n_bag = )}). Defaults to
+\code{getOption("megb.n_bag", 5L)}. Each run draws its own folds, so the point estimates
+depend much less on the seed. A single fit's area estimates moved by about 0.4 to 0.7
+points between seeds in census simulations for Mexico and Brazil, and averaging 3 runs cut
+that by about 40 percent. Tuning uses one run, and the chosen settings serve every run.
+The point fit takes about \code{n_bag} times as long, which with tuning on is a few percent
+of the total. The bootstrap is built on the first run only, to keep its time unchanged.
+The \code{"leaves_only"} bootstrap refreshes the first run's trees, and the full refit fits
+one run per replicate. Its MSE is therefore that of a single run, which approximates the MSE
+of the averaged estimate and likely overstates it slightly, since averaging lowers the
+variance. \code{n_bag = 1} gives the results of earlier versions exactly. Needs fastmegb
+from 15 Dec 2026 when above 1. xgboost only.}
 
 \item{clip}{bounds for the back-transformed unit predictions, applied before they are
 aggregated to domain means. \code{FALSE} (the default) does not clip. \code{TRUE} clips to

@@ -124,6 +124,7 @@ megb_em <- function(Y, X, dom_name, smp_data, pop_data,
                     em_tol           = NULL,
                     em_stop          = "plateau",
                     em_combine       = "average",
+                    n_bag            = 1L,
                     tune             = FALSE,
                     tune_grid        = NULL,
                     tune_cores       = NULL,
@@ -221,6 +222,7 @@ megb_em <- function(Y, X, dom_name, smp_data, pop_data,
     em_tol           = em_tol,
     em_stop          = em_stop,
     em_combine       = em_combine,
+    n_bag            = n_bag,
     ...
   )
 
