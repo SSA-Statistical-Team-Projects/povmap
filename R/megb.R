@@ -94,9 +94,9 @@
 #'   \eqn{\sigma_b^2} trajectory (\code{megb_model$iterations_used}) before relying on it.
 #' @param em_tol the EM stopping tolerance on the change of the log-likelihood.
 #'   \code{NULL} (the default) uses the default of the installed fastmegb package
-#'   (\code{fastmegb::megb_control()$em_tol}) with the xgboost engine, and
-#'   \code{1e-04} on the relative change elsewhere (the lightgbm and catboost
-#'   engines and the EM of the leaves_only bootstrap). Newer fastmegb versions
+#'   (\code{fastmegb::megb_control()$em_tol}) with the lightgbm and xgboost engines, and
+#'   \code{1e-04} on the relative change elsewhere (the catboost
+#'   engine and the EM of the leaves_only bootstrap). Newer fastmegb versions
 #'   compare the change per observation, \eqn{|\ell_k - \ell_{k-1}| / n}, with a
 #'   default of \code{1e-05}. From fastmegb's 9 Dec 2026 version, the change compares the
 #'   mean log-likelihood of two windows of \code{patience} (5) iterations, because the
@@ -124,7 +124,7 @@
 #'   choice. When two configurations score within about one standard error, a small
 #'   change in the EM settings, such as \code{em_tol}, can change the choice. It costs
 #'   about 225 extra fits with the default grid and search, run in parallel on
-#'   \code{tune_cores} cores. The xgboost engine only, and it needs a fastmegb version
+#'   \code{tune_cores} cores. The lightgbm and xgboost engines only, and it needs a fastmegb version
 #'   with \code{megb_tune()}. Otherwise it is skipped with a message. If tuning fails,
 #'   for example with too few sampled domains for the folds, \code{megb()} warns and
 #'   keeps the reference parameters. The choice is returned in \code{megb_model$tune}. When not supplied, the default is taken from
@@ -204,7 +204,7 @@
 #'   \code{"poisson"} and \code{"arcsin"}. \code{"empirical"} smears the out-of-fold residuals of the
 #'   fastmegb fit, rescaled to the fitted error variance (Duan 1983), as \code{fastmegb::megb_sae()} does
 #'   by default. The area random effect stays normal. \code{"normal"} assumes normal unit errors, as before.
-#'   \code{"empirical"} needs the xgboost engine and a fastmegb version whose fit stores the smearing
+#'   \code{"empirical"} needs the lightgbm or xgboost engine and a fastmegb version whose fit stores the smearing
 #'   moments (\code{fit$smear}). Otherwise megb() uses \code{"normal"} with a message. The bootstrap
 #'   draws normal errors, so its replicates keep the normal back-transformation, under which the two
 #'   settings agree in expectation. The setting has no effect for \code{"no"} and \code{"logistic"}, and
@@ -331,19 +331,28 @@
 #'   \code{0.95}.
 #' @param gradient_params named list of gradient boosting hyperparameters passed
 #'   to the chosen \code{gbm_engine}. When \code{NULL}, engine defaults are
-#'   used. For XGBoost these are the defaults of the installed fastmegb package,
+#'   used. For LightGBM and XGBoost these are the defaults of the installed fastmegb package,
 #'   \code{fastmegb::megb_params()}, so they follow that package. A list that sets only
 #'   some settings is completed with these defaults. The relevant
 #'   names are \code{eta}, \code{nrounds}, \code{max_depth}, \code{subsample},
 #'   \code{nthread}, etc.
-#' @param gbm_engine gradient boosting engine: \code{"xgboost"} (default),
-#'   \code{"lightgbm"}, or \code{"catboost"}.
+#' @param gbm_engine gradient boosting engine: \code{"lightgbm"} (the default,
+#'   set by the option \code{megb.gbm_engine}), \code{"xgboost"} or
+#'   \code{"catboost"}. With \code{"lightgbm"} and \code{"xgboost"} the fastmegb
+#'   package fits the model. Its LightGBM default draws each split threshold at
+#'   random (\code{extra_trees = TRUE} in \code{fastmegb::megb_params()}), which
+#'   lowered the error for unsampled domains by 5 to 15 percent against xgboost in
+#'   tests. \code{"xgboost"} reproduces the results of povmap versions before
+#'   1.0.8.9006 exactly. With an older fastmegb that has no LightGBM engine, the
+#'   default falls back to \code{"xgboost"} with a message. The leaves_only
+#'   bootstrap refits the leaves of LightGBM trees with
+#'   \code{fastmegb::megb_refresh()}, as it does for xgboost with its refresh updater.
 #' @param na.rm if \code{TRUE}, rows with \code{NA} values are removed from
 #'   both \code{smp_data} and \code{pop_data} before fitting. Defaults to
 #'   \code{FALSE}.
 #' @param seed integer seed for reproducibility. Defaults to \code{123}.
-#' @param cv_folds how the internal cross-validation (\code{xgboost::xgb.cv},
-#'   xgboost engine only) splits the sample in every EM iteration. Its
+#' @param cv_folds how the internal cross-validation (lightgbm and xgboost
+#'   engines only) splits the sample in every EM iteration. Its
 #'   out-of-fold predictions give the residuals from which the linear mixed
 #'   model estimates the error variance \eqn{\sigma_e^2}, the random-effect
 #'   variance \eqn{\sigma_u^2} and the random effects, and the fold models set
@@ -462,8 +471,8 @@
 #'       a normal approximation; \code{NULL} if \code{mse = FALSE}.}
 #'     \item{\code{yhat}}{data frame of back-transformed sample-unit predictions
 #'       (\code{obs_id}, \code{hat}).}
-#'     \item{\code{model}}{the fitted GB model object (xgboost booster when
-#'       \code{gbm_engine = "xgboost"}).}
+#'     \item{\code{model}}{the fitted GB model object (the LightGBM or xgboost
+#'       booster with those engines).}
 #'     \item{\code{megb_model}}{the full MEGB model list including both the
 #'       booster and the LME4 random-effects model.}
 #'     \item{\code{gbm_engine}}{the engine used.}
@@ -536,7 +545,7 @@ megb <- function(fixed,
                  bootstrap_cores  = 0,
                  conf_level       = 0.95,
                  gradient_params  = NULL,
-                 gbm_engine       = "xgboost",
+                 gbm_engine       = getOption("megb.gbm_engine", "lightgbm"),
                  na.rm            = FALSE,
                  seed             = 123,
                  benchmark        = NULL,
@@ -581,8 +590,12 @@ megb <- function(fixed,
   if (!is.numeric(n_bag) || length(n_bag) != 1L || is.na(n_bag) || n_bag < 1 || n_bag != round(n_bag))
     stop("n_bag must be a whole number of at least 1.")
   n_bag <- as.integer(n_bag)
-  if (gbm_engine != "xgboost") {
-    if (!missing(n_bag) && n_bag > 1L) stop("n_bag > 1 is implemented for gbm_engine = \"xgboost\" only.")
+  .require_fastmegb()
+  gbm_engine <- .megb_resolve_engine(gbm_engine,
+                                     explicit = !missing(gbm_engine) || !is.null(getOption("megb.gbm_engine")))
+  if (!.megb_fm_engine(gbm_engine)) {
+    if (!missing(n_bag) && n_bag > 1L)
+      stop("n_bag > 1 is implemented for gbm_engine = \"lightgbm\" and \"xgboost\" only.")
     n_bag <- 1L
   }
   mse_type        <- match.arg(mse_type)
@@ -653,11 +666,11 @@ megb <- function(fixed,
       stop("bench_target = \"truth\" (the default) needs pop_weights: the simulated truth of a benchmark group is aggregated with the weights the benchmark uses.")
   }
   # Fold-model prediction (predict_sampled = "crossfit", predict_unsampled =
-  # "foldmean"; the defaults from povmap 1.0.1) needs the xgboost engine, folds of
+  # "foldmean"; the defaults from povmap 1.0.1) needs the lightgbm or xgboost engine, folds of
   # whole domains and, with mse = TRUE, a bootstrap that refits it
   # ("leaves_only" or "full"). NULL means: the fold-model setting where it applies,
   # otherwise "full" with a message. An explicit request it cannot honour is an error.
-  .fold_why <- c(if (gbm_engine != "xgboost") "gbm_engine is not \"xgboost\"",
+  .fold_why <- c(if (!.megb_fm_engine(gbm_engine)) "gbm_engine is not \"lightgbm\" or \"xgboost\"",
                  if (cv_folds != "domain") "cv_folds is not \"domain\"",
                  if (mse && bootstrap_refit == "lmm_only") "bootstrap_refit = \"lmm_only\" has no fold-model bootstrap")
   .resolve <- function(x, arg, alt) {
@@ -798,7 +811,7 @@ megb <- function(fixed,
     cv_nfold        = cv_nfold,
     # the leaves_only bootstrap re-estimates the random effects from the fold
     # models' out-of-fold residuals, as the point estimate does
-    keep_fold_models = mse && bootstrap_refit == "leaves_only" && gbm_engine == "xgboost",
+    keep_fold_models = mse && bootstrap_refit == "leaves_only" && .megb_fm_engine(gbm_engine),
     em_maxit        = em_maxit,
     em_tol          = em_tol,
     em_stop         = em_stop,
@@ -1419,8 +1432,8 @@ megb <- function(fixed,
   fwk$unit_pred_smp <- as.numeric(unit_pred_smp_bt)
 
   # ── 9. Model reference ────────────────────────────────────────────────────────
-  # For xgboost: expose the booster so add_model_megb can compute importance
-  if (gbm_engine == "xgboost") {
+  # For lightgbm and xgboost: expose the booster so add_model_megb can compute importance
+  if (.megb_fm_engine(gbm_engine)) {
     model_ref <- megb_fit$megb_model$boosting
   } else {
     model_ref <- megb_fit$megb_model

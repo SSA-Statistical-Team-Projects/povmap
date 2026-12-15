@@ -85,7 +85,7 @@ test_that("megb's default bootstrap refreshes every booster with the survey weig
   M <- .bf_data(); rec <- new.env(); rec$w_null <- 0L; rec$calls <- 0L; rec$reml <- logical(0)
   orig_r <- povmap:::.megb_refresh; orig_l <- povmap:::.megb_oof_re_fit
   local_mocked_bindings(
-    .megb_refresh = function(bst, X, y, w, nr) { rec$calls <- rec$calls + 1L; if (is.null(w)) rec$w_null <- rec$w_null + 1L; orig_r(bst, X, y, w, nr) },
+    .megb_refresh = function(bst, X, y, w, nr, L = NULL) { rec$calls <- rec$calls + 1L; if (is.null(w)) rec$w_null <- rec$w_null + 1L; orig_r(bst, X, y, w, nr, L) },
     .megb_oof_re_fit = function(...) { l <- orig_l(...); rec$reml <- c(rec$reml, lme4::isREML(l)); l },
     .package = "povmap")
   f <- .bf_fit(M, B = 4)

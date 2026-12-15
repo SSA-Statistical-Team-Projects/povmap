@@ -303,7 +303,7 @@ data_info <- function(dom_name, pop, smp) {
   ok <- is.list(smear) && all(vapply(c("m_exp", "m_cos", "m_sin"), function(k)
           is.numeric(smear[[k]]) && length(smear[[k]]) == 1L && is.finite(smear[[k]]), logical(1)))
   if (!ok) {
-    message("megb(): errors = \"empirical\" needs the smearing moments of a fastmegb fit (xgboost engine and a ",
+    message("megb(): errors = \"empirical\" needs the smearing moments of a fastmegb fit (lightgbm or xgboost engine and a ",
             "fastmegb version with megb_control(errors)). The point estimate uses normal errors instead.")
     return(normal())
   }

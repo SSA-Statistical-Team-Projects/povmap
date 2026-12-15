@@ -1372,9 +1372,9 @@ add_model_megb <- function(object, wb) {
 
   addWorksheet(wb, sheetName = "Model", gridLines = FALSE)
 
-  if (object$gbm_engine == "xgboost" && !is.null(object$model)) {
+  if (object$gbm_engine %in% c("xgboost", "lightgbm") && !is.null(object$model)) {
     imp <- tryCatch(
-      as.data.frame(xgboost::xgb.importance(model = object$model)),
+      as.data.frame(get_feature_importance(engine = object$gbm_engine, model = object$model)),
       error = function(e) NULL
     )
     if (!is.null(imp) && nrow(imp) > 0) {

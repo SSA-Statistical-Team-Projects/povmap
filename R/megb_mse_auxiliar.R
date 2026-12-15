@@ -297,7 +297,10 @@ ran_comp <- function(unit_pred_smp, smp_data, Y, dom_name, error_sd,
 # 1e-7 level (see phase1_note/47 of the Colombia project for the measured sizes).
 
 # Leaf node ids and values of every tree, plus the base score, from the JSON dump.
+# A LightGBM fit's trees are a fastmegb megb_forest (.megb_boot_trees()), whose
+# leaf values are one vector and whose base is in the first tree.
 .megb_leaf_info <- function(booster) {
+  if (inherits(booster, "megb_forest")) return(list(base = 0, v = booster$leaf_value))
   j <- jsonlite::fromJSON(rawToChar(xgboost::xgb.save.raw(booster, raw_format = "json")),
                           simplifyVector = FALSE)
   trees <- j$learner$gradient_booster$model$trees
@@ -312,6 +315,8 @@ ran_comp <- function(unit_pred_smp, smp_data, Y, dom_name, error_sd,
 # the sum of their weights, plus a collapse grouping on domain that every replicate
 # reuses. dom_idx (1..n_dom, every domain present) and pw must be aligned to X_pop.
 .megb_leaf_aggregator <- function(booster, X_pop, dom_idx, n_dom, pw = NULL, chunk = 40L) {
+  if (inherits(booster, "megb_forest"))
+    return(.megb_leaf_aggregator_forest(booster, X_pop, dom_idx, n_dom, pw))
   info  <- .megb_leaf_info(booster)
   nt    <- length(info$leaves)
   nleaf <- vapply(info$leaves, function(z) length(z$leaf), 1L)
@@ -341,10 +346,36 @@ ran_comp <- function(unit_pred_smp, smp_data, Y, dom_name, error_sd,
        weighted = !is.null(pw))
 }
 
+# The same for a megb_forest. Its leaf indices are already positions in one
+# vector of leaf values, so the rows are taken in chunks of all trees (the
+# same (domain, leaf) pair can occur in several chunks, and the sums add up).
+.megb_leaf_aggregator_forest <- function(f, X_pop, dom_idx, n_dom, pw = NULL) {
+  n  <- nrow(X_pop); nt <- length(f$leaf_start)
+  w  <- if (is.null(pw)) rep(1, n) else as.numeric(pw)
+  step <- max(1L, as.integer(2e7 %/% max(1L, nt)))
+  pd <- pg <- pn <- pw_ <- list()
+  for (a in seq(1L, n, by = step)) {
+    r  <- a:min(n, a + step - 1L)
+    lf <- fastmegb::megb_leaf_index(f, X_pop[r, , drop = FALSE])
+    G  <- collapse::GRP(list(d = rep(dom_idx[r], nt), g = as.vector(lf)), sort = FALSE)
+    k  <- length(pd) + 1L
+    pd[[k]]  <- G$groups$d
+    pg[[k]]  <- G$groups$g
+    pn[[k]]  <- collapse::GRPN(G, expand = FALSE)
+    pw_[[k]] <- collapse::fsum(rep(w[r], nt), G, use.g.names = FALSE)
+  }
+  d <- unlist(pd, use.names = FALSE)
+  list(g = unlist(pg, use.names = FALSE), n = unlist(pn, use.names = FALSE),
+       w = unlist(pw_, use.names = FALSE), GD = collapse::GRP(d),
+       n_dom = n_dom, n_leaves = f$n_leaves,
+       nd = tabulate(dom_idx, n_dom), sw = collapse::fsum(w, dom_idx, use.g.names = FALSE),
+       weighted = !is.null(pw))
+}
+
 # Per replicate: unweighted and weighted domain means of a refreshed booster.
 .megb_leaf_domain_means <- function(LA, booster) {
   info <- .megb_leaf_info(booster)
-  v <- unlist(lapply(info$leaves, `[[`, "v"))
+  v <- if (is.null(info$v)) unlist(lapply(info$leaves, `[[`, "v")) else info$v
   if (length(v) != LA$n_leaves) stop("leaf aggregation: the refreshed booster's tree structure changed")
   vg  <- v[LA$g]
   s_n <- collapse::fsum(vg * LA$n, LA$GD, use.g.names = FALSE)
@@ -360,11 +391,32 @@ ran_comp <- function(unit_pred_smp, smp_data, Y, dom_name, error_sd,
        fold_domains = model$fold_domains, oof_prediction = model$oof_prediction)
 }
 
+# The trees of a fit's booster for the leaves_only bootstrap. An xgboost booster
+# is used as it is. A LightGBM booster (lightgbm engine) becomes a fastmegb
+# megb_forest, its first best_iter trees as flat arrays, which fastmegb refits
+# and predicts without LightGBM.
+.megb_boot_trees <- function(b) {
+  if (inherits(b, "lgb.Booster")) fastmegb::megb_forest(b) else b
+}
+
+# Predictions of a booster or megb_forest for the rows of X.
+.megb_boot_predict <- function(b, X) {
+  # predict() of a megb_forest is a method of fastmegb, whose namespace must be loaded
+  # (it may not be yet on a bootstrap worker).
+  if (inherits(b, "megb_forest")) loadNamespace("fastmegb")
+  stats::predict(b, X)
+}
+
 # Leaf refresh of an xgboost booster on label y (tree structure unchanged), with
 # observation weights w (the rescaled survey weights the booster was trained with)
 # or unweighted when w is NULL. With the booster's own training data, label and
-# weights it returns the booster unchanged.
-.megb_refresh <- function(bst, X, y, w, nr) {
+# weights it returns the booster unchanged. A megb_forest (lightgbm engine) is
+# refitted the same way by fastmegb::megb_refresh(): tree by tree, each on the
+# residuals of the trees before it, with LightGBM's leaf formula. L: optional
+# leaf indices of the rows of X (fastmegb::megb_leaf_index()), computed once.
+.megb_refresh <- function(bst, X, y, w, nr, L = NULL) {
+  if (inherits(bst, "megb_forest"))
+    return(fastmegb::megb_refresh(bst, X, y, if (is.null(w)) NULL else as.numeric(w), leaf_index = L))
   dt <- xgboost::xgb.DMatrix(X, label = y)
   if (!is.null(w)) xgboost::setinfo(dt, "weight", as.numeric(w))
   suppressMessages(suppressWarnings(xgboost::xgb.train(
@@ -406,13 +458,25 @@ ran_comp <- function(unit_pred_smp, smp_data, Y, dom_name, error_sd,
   locU <- if (length(posU)) match(pop_dom_idx[ipU], posU) else integer(0)
   folds <- lapply(seq_along(fm), function(k) {
     b  <- fm[[k]]
-    bi <- xgboost::xgb.attr(b, "best_iteration")
-    nr <- if (is.null(bi)) xgboost::xgb.get.num.boosted.rounds(b) else as.integer(bi) + 1L
-    sl <- xgboost::xgb.slice.Booster(b, 1L, nr)
     ho <- sort(inv[fr[[k]]])
-    if (!identical(as.numeric(predict(sl, X_smp[ho, , drop = FALSE])), as.numeric(oof_sorted[ho])))
+    if (inherits(b, "lgb.Booster")) {
+      # LightGBM fold model: its first best_iter trees, as fastmegb's predictions use.
+      # The compiled predictor sums in another order than LightGBM's, so the check
+      # allows rounding.
+      sl <- .megb_boot_trees(b); nr <- NA_integer_
+      ok <- isTRUE(all.equal(as.numeric(.megb_boot_predict(sl, X_smp[ho, , drop = FALSE])),
+                             as.numeric(oof_sorted[ho]), tolerance = 1e-10))
+    } else {
+      bi <- xgboost::xgb.attr(b, "best_iteration")
+      nr <- if (is.null(bi)) xgboost::xgb.get.num.boosted.rounds(b) else as.integer(bi) + 1L
+      sl <- xgboost::xgb.slice.Booster(b, 1L, nr)
+      ok <- identical(as.numeric(predict(sl, X_smp[ho, , drop = FALSE])), as.numeric(oof_sorted[ho]))
+    }
+    if (!ok)
       stop("leaves_only bootstrap: fold model ", k, " does not reproduce the fit's out-of-fold predictions.")
     out <- list(bst = sl, nr = nr, tr = setdiff(seq_len(n), ho), ho = ho)
+    # The leaves of the training rows, which every replicate refits.
+    if (inherits(sl, "megb_forest")) out$Ltr <- fastmegb::megb_leaf_index(sl, X_smp[out$tr, , drop = FALSE])
     if (predict) {
       fd  <- fold_fit$fold_domains[[k]]
       if (!setequal(unique(d_smp[ho]), fd)) stop("cross-fitted bootstrap: fold ", k, " rows and domains disagree.")
@@ -447,16 +511,16 @@ ran_comp <- function(unit_pred_smp, smp_data, Y, dom_name, error_sd,
   for (k in seq_along(CFB$folds)) {
     f  <- CFB$folds[[k]]
     fb <- if (refresh) .megb_refresh(f$bst, X_smp[f$tr, , drop = FALSE], y[f$tr],
-                                     if (is.null(w)) NULL else w[f$tr], f$nr) else f$bst
-    oof[f$ho] <- predict(fb, X_smp[f$ho, , drop = FALSE])
+                                     if (is.null(w)) NULL else w[f$tr], f$nr, f$Ltr) else f$bst
+    oof[f$ho] <- .megb_boot_predict(fb, X_smp[f$ho, , drop = FALSE])
     if (.u) {                                    # unsampled: accumulate for the fold-model average
       if (use_leaf) { LU <- .megb_leaf_domain_means(f$LAu, fb); uu <- uu + LU$unweighted; uw <- uw + LU$weighted }
-      else ug <- ug + as.numeric(predict(fb, X_pop[CFB$ipU, , drop = FALSE]))
+      else ug <- ug + as.numeric(.megb_boot_predict(fb, X_pop[CFB$ipU, , drop = FALSE]))
     }
     if (!predict) next
     if (use_leaf) {
       LM <- .megb_leaf_domain_means(f$LA, fb); un[[k]] <- LM$unweighted; wt[[k]] <- LM$weighted
-    } else gp[[k]] <- as.numeric(predict(fb, X_pop[f$ip, , drop = FALSE]))
+    } else gp[[k]] <- as.numeric(.megb_boot_predict(fb, X_pop[f$ip, , drop = FALSE]))
   }
   if (anyNA(oof)) stop("leaves_only bootstrap: a sample row was held out by no fold model.")
   K <- length(CFB$folds)

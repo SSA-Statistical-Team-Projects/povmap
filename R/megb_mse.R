@@ -498,15 +498,17 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
   }
 
   if (bootstrap_refit == "leaves_only") {
-    if (gbm_engine != "xgboost") {
-      warning("bootstrap_refit='leaves_only' currently supports xgboost only; ",
+    if (!.megb_fm_engine(gbm_engine)) {
+      warning("bootstrap_refit='leaves_only' currently supports lightgbm and xgboost only; ",
               "falling back to 'full' for gbm_engine='", gbm_engine, "'.")
       # Falls through to the legacy full-refit block below. We DO NOT call
       # the .mse_megb_collate here; control returns to the wider function flow.
     } else {
 
-      # Original booster.
-      orig_booster <- model$boosting
+      # Original booster. With the lightgbm engine, its trees as a fastmegb megb_forest,
+      # whose leaves fastmegb::megb_refresh() refits in tree order, as xgboost's refresh
+      # updater does (.megb_refresh()).
+      orig_booster <- .megb_boot_trees(model$boosting)
 
       # Refresh updater nrounds: default to the model's original training
       # nrounds (refresh each tree in the ensemble once, in sequence).
@@ -527,7 +529,11 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
       # an open methodological question and may wish to override via
       #   options(povmap.leaves_only.refresh_nrounds = N).
       .refresh_n_override <- getOption("povmap.leaves_only.refresh_nrounds")
-      orig_nrounds <- if (!is.null(.refresh_n_override)) {
+      if (inherits(orig_booster, "megb_forest") && !is.null(.refresh_n_override))
+        warning("options(povmap.leaves_only.refresh_nrounds) applies to the xgboost engine only; ",
+                "the lightgbm engine refits every tree.", call. = FALSE)
+      orig_nrounds <- if (inherits(orig_booster, "megb_forest")) NA_integer_
+      else if (!is.null(.refresh_n_override)) {
         as.integer(.refresh_n_override)
       } else {
         tryCatch(
@@ -545,6 +551,9 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
       # column ordering will match.
       X_smp_mat <- as.matrix(smp_data[, cov_names, drop = FALSE])
       X_pop_mat <- as.matrix(pop_data[, cov_names, drop = FALSE])
+      # lightgbm engine: the leaves of the sample rows in the full booster, which
+      # every replicate refits.
+      L_full <- if (inherits(orig_booster, "megb_forest")) fastmegb::megb_leaf_index(orig_booster, X_smp_mat) else NULL
 
       # LMM scaffolding (same as lmm_only branch).
       lmm_formula <- stats::as.formula(paste0("r ~ 1 + ", formula_random_effects))
@@ -601,7 +610,7 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
         lmm_formula_lean <- lmm_formula; environment(lmm_formula_lean) <- globalenv()
         S <- list(CFB = CFB, X_smp_mat = X_smp_mat, X_pop_mat = X_pop_mat, y_star_smp = y_star_smp, w_ref = w_ref, fit_data = fit_data, lmm_formula = lmm_formula_lean,
                   smp_weights_vec = smp_weights_vec, use_leaf = .use_leaf, cfp = .cfp, cfu = .cfu, MaxIterations = MaxIterations, ErrorTolerance = ErrorTolerance,
-                  unit_pred_smp = unit_pred_smp, gb_smp = gb_smp, orig_booster = orig_booster, orig_nrounds = orig_nrounds, LA = if (.use_leaf) LA else NULL,
+                  unit_pred_smp = unit_pred_smp, gb_smp = gb_smp, orig_booster = orig_booster, orig_nrounds = orig_nrounds, L_full = L_full, LA = if (.use_leaf) LA else NULL,
                   newdat_d = newdat_d, pop_dom_idx = pop_dom_idx, pw_pop = pw_pop, corrected_bt = corrected_bt, domains = domains, boot_synthetic = boot_synthetic,
                   benchmark_fn = benchmark_fn, bm_target = bm_target, smp_data = smp_data,
                   opt_em = getOption("povmap.leaves_only.em", FALSE), opt_em_start = getOption("povmap.leaves_only.em_start", "fit"))
@@ -650,7 +659,7 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
         # the full booster, refreshed on the outcome its fold models saw last (the
         # point fit trains its full booster on the last EM iteration's target)
         gb_refreshed <- tryCatch(
-          .megb_refresh(orig_booster, X_smp_mat, em$target, w_ref, orig_nrounds),
+          .megb_refresh(orig_booster, X_smp_mat, em$target, w_ref, orig_nrounds, L_full),
           error = function(e) {
             message("  refresh failed at iter ", i, ": ", conditionMessage(e))
             NULL
@@ -669,7 +678,7 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
           LM <- .megb_leaf_domain_means(LA, gb_refreshed)
           gb_pop_boot <- NULL
         } else {
-          gb_pop_boot <- as.numeric(predict(gb_refreshed, X_pop_mat))
+          gb_pop_boot <- as.numeric(.megb_boot_predict(gb_refreshed, X_pop_mat))
         }
         # Out-of-fold random effects: refresh each fold model on its own training
         # rows; its held-out rows give the out-of-fold prediction and, with
