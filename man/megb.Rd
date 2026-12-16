@@ -495,9 +495,11 @@ identical to povmap 1.0.3. The result then also holds \code{Var_bench_unperturbe
 \item{benchmark_target_se}{a named numeric vector of the standard errors of the
 benchmark targets, keyed by \code{benchmark_level} group; the SD of the perturbation
 (\code{perturb_benchmark = TRUE}) or of the target error (\code{bench_target = "truth"}).
-Required by either; a missing group, or a non-finite,
+Required by either; a missing group with a target, or a non-finite,
 negative or (unless \code{allow_zero_benchmark_se}) zero value is an error. Unlike
-\code{xgb}, there is no internal Horvitz-Thompson fallback.}
+\code{xgb}, there is no internal Horvitz-Thompson fallback. A group without a target
+(no sampled unit under internal benchmarking, or missing or NA in a supplied target)
+is not benchmarked in the point estimate or in the bootstrap, and needs no standard error.}
 
 \item{allow_zero_benchmark_se}{logical, default \code{FALSE}. Allows a zero standard
 error for some benchmark group (a warning is given; the perturbation or the target error adds nothing there).}

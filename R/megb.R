@@ -190,9 +190,11 @@
 #' @param benchmark_target_se a named numeric vector of the standard errors of the
 #'   benchmark targets, keyed by \code{benchmark_level} group; the SD of the perturbation
 #'   (\code{perturb_benchmark = TRUE}) or of the target error (\code{bench_target = "truth"}).
-#'   Required by either; a missing group, or a non-finite,
+#'   Required by either; a missing group with a target, or a non-finite,
 #'   negative or (unless \code{allow_zero_benchmark_se}) zero value is an error. Unlike
-#'   \code{xgb}, there is no internal Horvitz-Thompson fallback.
+#'   \code{xgb}, there is no internal Horvitz-Thompson fallback. A group without a target
+#'   (no sampled unit under internal benchmarking, or missing or NA in a supplied target)
+#'   is not benchmarked in the point estimate or in the bootstrap, and needs no standard error.
 #' @param allow_zero_benchmark_se logical, default \code{FALSE}. Allows a zero standard
 #'   error for some benchmark group (a warning is given; the perturbation or the target
 #'   error adds nothing there).
@@ -735,6 +737,10 @@ megb <- function(fixed,
                            list(ind = data.frame(Mean = x, Domain = domain_labels,
                                                  stringsAsFactors = FALSE))
                          else list(ind = data.frame(Mean = x))
+    # A data.frame target (columns benchmark_level and Mean) goes in as a named numeric vector. benchmark_xgb_level
+    # treats any non-numeric benchmark as internal, so the data.frame was ignored (as benchmark_fn already notes).
+    if (is.data.frame(benchmark) && !is.null(benchmark_level))
+      benchmark <- stats::setNames(as.numeric(benchmark[["Mean"]]), as.character(benchmark[[benchmark_level]]))
     if (is.null(benchmark_level)) {
       point_estim$ind <- benchmark_ebp_national(
         point_estim    = point_estim,
@@ -1105,6 +1111,17 @@ megb <- function(fixed,
     }
   }
 
+  # Benchmark groups without a target (no sampled unit under internal benchmarking, or no finite value in a supplied
+  # target): their domains are not benchmarked in the point estimate, so the bootstrap leaves them unbenchmarked too.
+  bm_target_groups <- NULL
+  if (!is.null(benchmark) && !is.null(benchmark_level) && mse) {
+    bm_target_groups <- .megb_bench_target_groups(benchmark, fwk, benchmark_level, fixed)
+    bm_untargeted <- setdiff(unique(as.character(stats::na.omit(fwk$pop_data[[benchmark_level]]))), bm_target_groups)
+    if (length(bm_untargeted))
+      message(sprintf("Benchmarking: %d benchmark group(s) have no target and are not benchmarked: %s",
+                      length(bm_untargeted), paste(utils::head(sort(bm_untargeted), 10), collapse = ", ")))
+  }
+
   # bench_target = "truth": the group of each domain, its population total (the weight benchmark_xgb_level aggregates the
   # estimate with) and the B x G draws of the target error, made once before the bootstrap from a stream of their own.
   bench_star <- NULL
@@ -1113,7 +1130,11 @@ megb <- function(fixed,
     dom_u     <- sort(unique(dom_lab))   # sorted, not first-appearance: the draws are assigned to groups in this order, so they must not depend on the row order of pop_data (as in .megb_perturb_bench)
     dom_group <- stats::setNames(as.character(fwk$pop_data[[benchmark_level]][match(dom_u, dom_lab)]), dom_u)
     dom_w     <- tapply(as.numeric(fwk$pop_data[[fwk$pop_weights]]), dom_lab, sum)
-    bm_draws  <- .megb_bench_draws(benchmark_target_se, unique(dom_group[!is.na(dom_group)]), B, seed,
+    # Only the groups with a target in the real fit get a replicate target. benchmark_xgb_level leaves the others
+    # unbenchmarked in the replicates as in the point estimate, and they need no standard error.
+    bm_groups <- unique(dom_group[!is.na(dom_group)])
+    bm_groups <- bm_groups[bm_groups %in% bm_target_groups]
+    bm_draws  <- .megb_bench_draws(benchmark_target_se, bm_groups, B, seed,
                                    allow_zero_benchmark_se, "bench_target = \"truth\"")$draws
     bm_bounds <- .megb_bench_bounds(transformation)
     bench_star <- list(dom_group = dom_group, dom_w = stats::setNames(as.numeric(dom_w), names(dom_w)),
@@ -1202,8 +1223,8 @@ megb <- function(fixed,
     mse_estimated <- .megb_perturb_bench(
       mse_estimated, benchmark_target_se = benchmark_target_se,
       allow_zero = allow_zero_benchmark_se, B = B, seed = seed,
-      dom_group = fwk$pop_data[[benchmark_level]][match(as.character(mse_estimated$MSE_estimates[[1]]),
-                                                         as.character(fwk$pop_data[[domains]]))],
+      dom_group = .megb_keep_targeted(fwk$pop_data[[benchmark_level]][match(as.character(mse_estimated$MSE_estimates[[1]]),
+                                                         as.character(fwk$pop_data[[domains]]))], bm_target_groups),
       transformation = transformation, transform_outcome = transform_outcome,
       back_transform_outcome = back_transform_outcome)
     bm_perturbation <- mse_estimated$benchmark_perturbation
