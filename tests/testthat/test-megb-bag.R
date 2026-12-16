@@ -24,12 +24,13 @@ bag_fit <- function(d, n_bag, refit = "leaves_only", tr = "no", B = 4, leaf = TR
     em_maxit = 6L, n_bag = n_bag, ...)))
 }
 
-test_that("n_bag is validated, defaults to the option, and is xgboost only", {
+test_that("n_bag is validated, defaults to the option, and needs a fastmegb engine", {
   skip_on_cran(); skip_if_no_bag()
   expect_identical(formals(povmap::megb)$n_bag, quote(getOption("megb.n_bag", 5L)))
   d <- bag_data()
   expect_error(bag_fit(d, 0, mse = FALSE), "n_bag")
-  expect_error(bag_fit(d, 2, mse = FALSE, gbm_engine = "lightgbm"), "xgboost.*only")
+  skip_if_not_installed("catboost")
+  expect_error(bag_fit(d, 2, mse = FALSE, gbm_engine = "catboost"), "xgboost.*only")
 })
 
 test_that("the point estimate averages every run of the EM", {

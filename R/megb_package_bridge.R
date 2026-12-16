@@ -1,7 +1,7 @@
 # Bridge to the fastmegb package. Every MEGB model fit in povmap goes through here:
 # the point fit, the refits of the full-refit bootstrap, and the random-effect
-# fits of the lmm_only and leaves_only bootstraps. With the xgboost engine the
-# whole EM is fastmegb::megb_fit(). The random-intercept model is always
+# fits of the lmm_only and leaves_only bootstraps. With the lightgbm (default) and
+# xgboost engines the whole EM is fastmegb::megb_fit(). The random-intercept model is always
 # fastmegb::ri_lmm(), which gives the same fit as lme4::lmer(y ~ 1 + (1 | domain))
 # from domain sums in compiled code.
 
@@ -67,11 +67,36 @@ predict.povmap_ri <- function(object, newdata = NULL, allow.new.levels = TRUE, .
   object$intercept + re
 }
 
+# The engines whose EM is fastmegb::megb_fit(). Other engines (catboost) use em_gb_lmm.
+.megb_fm_engine <- function(gbm_engine) gbm_engine %in% c("xgboost", "lightgbm")
+
+# Does the installed fastmegb fit LightGBM and refit its leaves (megb_control(engine)
+# and megb_refresh(), 15 Dec 2026 or later)?
+.megb_fastmegb_has_lightgbm <- function() {
+  requireNamespace("fastmegb", quietly = TRUE) &&
+    "engine" %in% names(formals(fastmegb::megb_control)) &&
+    exists("megb_refresh", envir = asNamespace("fastmegb"), inherits = FALSE)
+}
+
+# The engine megb() uses. The default is LightGBM with random split thresholds
+# (option megb.gbm_engine). With a fastmegb too old for it, a default choice falls
+# back to xgboost with a message, and an explicit one is an error.
+.megb_resolve_engine <- function(gbm_engine, explicit) {
+  if (!identical(gbm_engine, "lightgbm") || .megb_fastmegb_has_lightgbm()) return(gbm_engine)
+  if (explicit)
+    stop("gbm_engine = \"lightgbm\" needs a fastmegb version with megb_control(engine) and megb_refresh() ",
+         "(15 Dec 2026 or later). Update fastmegb or use gbm_engine = \"xgboost\".", call. = FALSE)
+  message("megb(): the installed fastmegb predates its LightGBM engine, so gbm_engine = \"xgboost\" is used. ",
+          "Update fastmegb for the LightGBM default.")
+  "xgboost"
+}
+
 # The control of fastmegb::megb_fit() for povmap's settings. The diagnostic hooks of
 # em_gb_lmm (options povmap.megb.cv_group_map and povmap.boot_ea.consist) have
 # no counterpart in the fastmegb package.
 .megb_control <- function(cv_folds, early_stopping, cv_nfold, keep_fold_models,
-                          em_maxit, em_tol, em_stop, em_combine, n_bag = 1L) {
+                          em_maxit, em_tol, em_stop, em_combine, n_bag = 1L,
+                          engine = "xgboost") {
   .require_fastmegb()
   if (!is.null(getOption("povmap.megb.cv_group_map")))
     stop("options(povmap.megb.cv_group_map) is not supported: megb fits now use the fastmegb package.")
@@ -90,16 +115,22 @@ predict.povmap_ri <- function(object, newdata = NULL, allow.new.levels = TRUE, .
   else if (!identical(as.integer(n_bag), 1L))
     stop("n_bag = ", n_bag, " needs a fastmegb version with megb_control(n_bag = ) ",
          "(15 Dec 2026 or later). Use n_bag = 1 with the installed version.", call. = FALSE)
+  # The engine is always passed to a fastmegb that has it, because its own default
+  # (LightGBM) differs from the xgboost of older versions.
+  if ("engine" %in% names(formals(fastmegb::megb_control))) args$engine <- engine
+  else if (!identical(engine, "xgboost"))
+    stop("gbm_engine = \"", engine, "\" needs a fastmegb version with megb_control(engine) ",
+         "(15 Dec 2026 or later).", call. = FALSE)
   do.call(fastmegb::megb_control, args)
 }
 
-# Choice of the xgboost parameters by fastmegb::megb_tune(), with the EM settings of
+# Choice of the boosting parameters by fastmegb::megb_tune(), with the EM settings of
 # the point fit. Returns the megb_tune object, or NULL when the installed fastmegb
 # has no megb_tune() (with a message) or tuning fails (with a warning). The random number stream is saved and
 # restored, so the point fit that follows draws the same numbers as without tuning.
 .megb_tune_params <- function(Y, X, dom, weights, gradient_params, cv_folds, early_stopping,
                               cv_nfold, em_maxit, em_tol, em_stop, em_combine,
-                              tune_grid, tune_cores, seed) {
+                              tune_grid, tune_cores, seed, engine = "xgboost") {
   .require_fastmegb()
   ns <- asNamespace("fastmegb")
   if (!exists("megb_tune", envir = ns, inherits = FALSE)) {
@@ -115,7 +146,8 @@ predict.povmap_ri <- function(object, newdata = NULL, allow.new.levels = TRUE, .
   }
   grid <- if (is.null(tune_grid)) fastmegb::megb_tune_grid() else tune_grid
   # The tuner predicts held-out domains from the fold models, so they are kept.
-  ctl <- .megb_control(cv_folds, early_stopping, cv_nfold, TRUE, em_maxit, em_tol, em_stop, em_combine)
+  ctl <- .megb_control(cv_folds, early_stopping, cv_nfold, TRUE, em_maxit, em_tol, em_stop, em_combine,
+                       engine = engine)
   had_seed <- exists(".Random.seed", envir = globalenv(), inherits = FALSE)
   if (had_seed) old_seed <- get(".Random.seed", envir = globalenv(), inherits = FALSE)
   on.exit({
@@ -136,8 +168,8 @@ predict.povmap_ri <- function(object, newdata = NULL, allow.new.levels = TRUE, .
     })
 }
 
-# The MEGB model fit, in the layout em_gb_lmm returns. With the xgboost engine
-# the EM is fastmegb::megb_fit(), which uses R's random number stream as em_gb_lmm
+# The MEGB model fit, in the layout em_gb_lmm returns. With the lightgbm and xgboost
+# engines the EM is fastmegb::megb_fit(), which uses R's random number stream as em_gb_lmm
 # did (the caller sets the seed). The single-iterate fields (boosting,
 # effect_model, the fold models and their out-of-fold predictions) are those of
 # the last iterate megb_fit kept, which the leaves_only bootstrap builds on.
@@ -147,9 +179,9 @@ predict.povmap_ri <- function(object, newdata = NULL, allow.new.levels = TRUE, .
                             weights, cv_folds, early_stopping, cv_nfold, keep_fold_models,
                             em_maxit, em_tol, em_stop = "plateau", em_combine = "average",
                             n_bag = 1L, ...) {
-  if (gbm_engine != "xgboost" && !identical(as.integer(n_bag), 1L))
-    stop("n_bag > 1 is implemented for gbm_engine = \"xgboost\" only.", call. = FALSE)
-  if (gbm_engine != "xgboost")
+  if (!.megb_fm_engine(gbm_engine) && !identical(as.integer(n_bag), 1L))
+    stop("n_bag > 1 is implemented for gbm_engine = \"lightgbm\" and \"xgboost\" only.", call. = FALSE)
+  if (!.megb_fm_engine(gbm_engine))
     return(em_gb_lmm(Y = Y, X = X, formula_random_effects = paste0("(1|", dom_name, ")"),
                      data = data, gradient_params = gradient_params, initial_random_effects = 0,
                      max_iterations = em_maxit, error_tolerance = em_tol, dom_name = dom_name,
@@ -157,7 +189,7 @@ predict.povmap_ri <- function(object, newdata = NULL, allow.new.levels = TRUE, .
                      cv_folds = cv_folds, early_stopping = early_stopping,
                      keep_fold_models = keep_fold_models, cv_nfold = cv_nfold, ...))
   ctl <- .megb_control(cv_folds, early_stopping, cv_nfold, keep_fold_models,
-                       em_maxit, em_tol, em_stop, em_combine, n_bag)
+                       em_maxit, em_tol, em_stop, em_combine, n_bag, engine = gbm_engine)
   fit <- fastmegb::megb_fit(Y, data.matrix(X), data[[dom_name]], weights = weights,
                         params = gradient_params, control = ctl, seed = NULL)
   # The single-iterate fields are those of the last kept iterate of the first run
@@ -179,7 +211,7 @@ predict.povmap_ri <- function(object, newdata = NULL, allow.new.levels = TRUE, .
     residuals            = fit$residuals,
     dom_name             = dom_name,
     initial_random_effects = 0,
-    importance_matrix    = get_feature_importance(engine = "xgboost", model = last$booster,
+    importance_matrix    = get_feature_importance(engine = gbm_engine, model = last$booster,
                                                   features_train = X, train_pool = NULL),
     eval_log             = last$eval_log,
     best_iter            = last$best_iter,

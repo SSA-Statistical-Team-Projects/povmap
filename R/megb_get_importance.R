@@ -9,7 +9,11 @@ get_feature_importance <- function(engine, model, features_train = NULL,
     "lightgbm" = {
       if (!requireNamespace("lightgbm", quietly = TRUE))
         return(data.frame(Feature = character(0), Importance = numeric(0)))
-      lightgbm::lgb.importance(model, percentage = TRUE)
+      # A booster restored from disk or sent to a worker needs its model rebuilt.
+      tryCatch(lightgbm::lgb.importance(model, percentage = TRUE), error = function(e) {
+        lightgbm::lgb.restore_handle(model)
+        lightgbm::lgb.importance(model, percentage = TRUE)
+      })
     },
     "catboost" = {
       if (!.has_catboost())

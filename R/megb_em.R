@@ -55,18 +55,17 @@ input_checks_megb <- function(Y, X, dom_name, smp_data, pop_data,
     message("gradient_params is NULL - default parameters used for ", gbm_engine, ".")
     gradient_params <- switch(gbm_engine,
       "xgboost"  = { .require_fastmegb(); fastmegb::megb_params() },
-      "lightgbm" = list(objective = "regression", metric = "rmse",
-                        learning_rate = 0.1, num_leaves = 63,
-                        n_estimators = 100, bagging_fraction = 1, nrounds = 100),
+      "lightgbm" = { .require_fastmegb(); fastmegb::megb_params() },
       "catboost" = list(loss_function = "RMSE", learning_rate = 0.1,
                         depth = 3, iterations = 100, subsample = 1)
     )
   }
 
   checkmate::assert_list(gradient_params, names = "named")
-  # xgboost: settings missing from a partial list take fastmegb's defaults, not xgboost's own (depth 6,
-  # min_child_weight 1, all threads). Before 14 Dec 2026 a partial list was passed through as given.
-  if (gbm_engine == "xgboost") gradient_params <- .megb_fill_params(gradient_params)
+  # xgboost and lightgbm: settings missing from a partial list take fastmegb's defaults, not the
+  # engine's own (xgboost: depth 6, min_child_weight 1, all threads). Before 14 Dec 2026 a partial
+  # list was passed through as given. The names are xgboost's, which fastmegb maps for LightGBM.
+  if (.megb_fm_engine(gbm_engine)) gradient_params <- .megb_fill_params(gradient_params)
   checkmate::assert_flag(na.rm)
   checkmate::assert_integerish(seed, lower = 1, null.ok = TRUE)
   checkmate::assert_integerish(bootstrap_cores, lower = 0)
@@ -97,8 +96,8 @@ input_checks_megb <- function(Y, X, dom_name, smp_data, pop_data,
 # against the point fit's 25.
 .megb_em_max_iterations  <- 100L
 # The tolerance of povmap's own EM loops, which compare the relative change of the
-# log-likelihood: em_gb_lmm (lightgbm, catboost) and the leaves_only bootstrap EM.
-# With em_tol = NULL the xgboost engine uses fastmegb's own default instead.
+# log-likelihood: em_gb_lmm (catboost) and the leaves_only bootstrap EM.
+# With em_tol = NULL the lightgbm and xgboost engines use fastmegb's own default instead.
 .megb_em_error_tolerance <- 1e-04
 
 # Internal core MEGB fitter (renamed from MEGB::megb to avoid namespace collision)
@@ -142,8 +141,8 @@ megb_em <- function(Y, X, dom_name, smp_data, pop_data,
   # average for unsampled ones; both use the fold models of the final EM iteration
   .crossfit <- predict_sampled == "crossfit" || predict_unsampled == "foldmean"
   if (.crossfit) {
-    if (gbm_engine != "xgboost")
-      stop("predict_sampled = \"crossfit\" and predict_unsampled = \"foldmean\" are implemented for gbm_engine = \"xgboost\" only.")
+    if (!.megb_fm_engine(gbm_engine))
+      stop("predict_sampled = \"crossfit\" and predict_unsampled = \"foldmean\" are implemented for gbm_engine = \"lightgbm\" and \"xgboost\" only.")
     if (!identical(match.arg(cv_folds, c("domain", "rows")), "domain"))
       stop("predict_sampled = \"crossfit\" and predict_unsampled = \"foldmean\" need cv_folds = \"domain\": with row folds no fold model excludes a whole domain.")
     if (mse)
@@ -194,13 +193,14 @@ megb_em <- function(Y, X, dom_name, smp_data, pop_data,
     cov_names   <- colnames(X_smp_mm)
   }
 
-  # Optional choice of the xgboost parameters by fastmegb::megb_tune(), on the same
+  # Optional choice of the boosting parameters by fastmegb::megb_tune(), on the same
   # outcome, design matrix, domains, weights and EM settings as the point fit.
   tune_result <- NULL
-  if (isTRUE(tune) && gbm_engine == "xgboost") {
+  if (isTRUE(tune) && .megb_fm_engine(gbm_engine)) {
     tune_result <- .megb_tune_params(Y, X, smp_data[[dom_name]], smp_weights_vec, gradient_params,
                                      cv_folds, early_stopping, cv_nfold, em_maxit, em_tol,
-                                     em_stop, em_combine, tune_grid, tune_cores, seed)
+                                     em_stop, em_combine, tune_grid, tune_cores, seed,
+                                     engine = gbm_engine)
     if (!is.null(tune_result)) gradient_params <- tune_result$params
   }
 
@@ -217,7 +217,7 @@ megb_em <- function(Y, X, dom_name, smp_data, pop_data,
     early_stopping   = early_stopping,
     cv_nfold         = cv_nfold,
     keep_fold_models = .crossfit || isTRUE(keep_fold_models) ||
-                       (mse && gbm_engine == "xgboost"),
+                       (mse && .megb_fm_engine(gbm_engine)),
     em_maxit         = em_maxit,
     em_tol           = em_tol,
     em_stop          = em_stop,

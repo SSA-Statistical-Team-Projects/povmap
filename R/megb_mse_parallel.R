@@ -21,7 +21,7 @@
   CFB <- S$CFB; X_smp_mat <- S$X_smp_mat; X_pop_mat <- S$X_pop_mat; y_star_smp <- S$y_star_smp
   w_ref <- S$w_ref; fit_data <- S$fit_data; lmm_formula <- S$lmm_formula; smp_weights_vec <- S$smp_weights_vec
   .use_leaf <- S$use_leaf; .cfp <- S$cfp; .cfu <- S$cfu; MaxIterations <- S$MaxIterations; ErrorTolerance <- S$ErrorTolerance
-  unit_pred_smp <- S$unit_pred_smp; gb_smp <- S$gb_smp; orig_booster <- S$orig_booster; orig_nrounds <- S$orig_nrounds
+  unit_pred_smp <- S$unit_pred_smp; gb_smp <- S$gb_smp; orig_booster <- S$orig_booster; orig_nrounds <- S$orig_nrounds; L_full <- S$L_full
   LA <- S$LA; newdat_d <- S$newdat_d; pop_dom_idx <- S$pop_dom_idx; pw_pop <- S$pw_pop; corrected_bt <- S$corrected_bt
   domains <- S$domains; boot_synthetic <- S$boot_synthetic; benchmark_fn <- S$benchmark_fn; bm_target <- S$bm_target; smp_data <- S$smp_data
   agg_dom <- function(v) .megb_agg_dom(v, pop_dom_idx, pw_pop)
@@ -39,7 +39,7 @@
     return(list(Mean_boot = NULL, Mean_boot_orig = NULL, Mean_boot_bench = NULL,
                 error_sd_boot = NA_real_, ran_eff_sd_boot = NA_real_, em_iterations = NA_integer_, fail = fail))
   gb_refreshed <- tryCatch(
-    .megb_refresh(orig_booster, X_smp_mat, em$target, w_ref, orig_nrounds),
+    .megb_refresh(orig_booster, X_smp_mat, em$target, w_ref, orig_nrounds, L_full),
     error = function(e) { fail <<- paste0("refresh failed at iter ", i, ": ", conditionMessage(e)); message("  ", fail); NULL })
   if (is.null(gb_refreshed))
     return(list(Mean_boot = NULL, Mean_boot_orig = NULL, Mean_boot_bench = NULL,
@@ -48,7 +48,7 @@
     LM <- .megb_leaf_domain_means(LA, gb_refreshed)
     gb_pop_boot <- NULL
   } else {
-    gb_pop_boot <- as.numeric(predict(gb_refreshed, X_pop_mat))
+    gb_pop_boot <- as.numeric(.megb_boot_predict(gb_refreshed, X_pop_mat))
   }
   {
     cfr <- em$cfr
