@@ -1,3 +1,7 @@
+# povmap 1.0.8.9009 (development): megb() tuning documents the folds search
+
+* **Default change in fastmegb.** From fastmegb's 16 Dec 2026 version, `fastmegb::megb_tune()` searches by halving over the outer folds instead of successive halving over splits. Every setting is scored on one outer fold, then the reference and the best 18 on a second fold, the best 8 on the rest of the first split and the best 4 on the second split. It takes about 107 fits with the default grid, against 225. In a replay over 60 simulated samples (eusilcA poverty and log income, three synthetic designs, and samples of up to 4,500 rows) it chose settings as accurate as halving (RMSE of domain means -0.003 points, SE 0.004) and the same setting in 50 of 60 samples. `megb(tune = TRUE)` uses it automatically. `options(fastmegb.tune_search = "halving")` restores the earlier search. povmap code is unchanged, and only the documentation of `tune` and `tune_grid` is updated.
+
 # povmap 1.0.8.9008 (development): bootstrap workers check fastmegb and lightgbm
 
 * The parallel `leaves_only` bootstrap of `megb()` already stopped when a worker loaded another povmap or xgboost build than the main session. It now also checks the fastmegb installation and version and the lightgbm version, which the LightGBM bootstrap uses on the workers. An older fastmegb first on a worker's library path stops the call with a message, instead of running silently. Results are unchanged.

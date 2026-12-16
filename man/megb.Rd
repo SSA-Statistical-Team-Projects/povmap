@@ -423,7 +423,8 @@ replicate of the bootstrap, then use the chosen parameters. Tuning is not
 repeated in the bootstrap, so the MSE does not include the uncertainty of the
 choice. When two configurations score within about one standard error, a small
 change in the EM settings, such as \code{em_tol}, can change the choice. It costs
-about 225 extra fits with the default grid and search, run in parallel on
+about 107 extra fits with the default grid and search (225 before fastmegb's 16 Dec 2026
+version), run in parallel on
 \code{tune_cores} cores. The lightgbm and xgboost engines only, and it needs a fastmegb version
 with \code{megb_tune()}. Otherwise it is skipped with a message. If tuning fails,
 for example when memory runs out, \code{megb()} stops with an error, so that a fit
@@ -436,8 +437,13 @@ warns instead and keeps the reference parameters, and \code{megb_model$tune} is 
 uses \code{fastmegb::megb_tune_grid()}. From fastmegb's 11 Dec 2026 version it tries tree
 depths 1, 2, 3, 4 and 6 and minimum leaf weights 1, 10, 30, 50 and 100 (25 configurations),
 and from its 12 Dec 2026 version depths 1, 2, 3, 4, 6 and 8 and weights 1, 10, 30, 50, 100 and 300
-(36 configurations), searched by successive halving. Every configuration is scored on the first
-split of domains, and the reference and the 8 best on the second.
+(36 configurations). Until 16 Dec 2026 these were searched by successive halving: every
+configuration scored on the first split of domains, and the reference and the 8 best on the
+second. From fastmegb's 16 Dec 2026 version the default search halves over the outer folds:
+every configuration on one fold, then the reference and the best 18 on a second fold, the best 8
+on the rest of the first split and the best 4 on the second split. In simulations it chose
+settings as accurate as halving at about half the cost.
+\code{options(fastmegb.tune_search = "halving")} restores the earlier search.
 Earlier versions tried depths 2, 3, 4 and 6 and weights 1, 10 and 30. The tuning table in
 \code{megb_model$tune} then also reports, in \code{rounds_capped}, the share of fits in which
 the boosting used all \code{nrounds} rounds without stopping early.}
