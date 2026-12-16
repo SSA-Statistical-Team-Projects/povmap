@@ -192,6 +192,7 @@ strategies <- function(P) {
   list(det = det, rnd = rnd)
 }
 
+if (!isTRUE(getOption("replay.lib_only"))) {
 rows <- list()
 files <- list.files(out, "\\.rds$", full.names = TRUE)
 for (fn in files) {
@@ -248,3 +249,4 @@ cat("\nPicks of full49 (depth/mcw)\n"); f <- d[d$method == "full49", ]
 print(table(f$design, paste0("d", f$depth, "/m", f$mcw)))
 cat("\nPicks of the oracle (best true accuracy)\n"); f <- d[d$method == "oracle49", ]
 print(table(f$design, paste0("d", f$depth, "/m", f$mcw)))
+}
