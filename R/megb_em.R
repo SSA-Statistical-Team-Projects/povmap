@@ -201,7 +201,7 @@ megb_em <- function(Y, X, dom_name, smp_data, pop_data,
                                      cv_folds, early_stopping, cv_nfold, em_maxit, em_tol,
                                      em_stop, em_combine, tune_grid, tune_cores, seed,
                                      engine = gbm_engine)
-    if (!is.null(tune_result)) gradient_params <- tune_result$params
+    if (!is.null(tune_result) && !isTRUE(tune_result$failed)) gradient_params <- tune_result$params
   }
 
   model <- .megb_point_fit(

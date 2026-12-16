@@ -1,3 +1,7 @@
+# povmap 1.0.8.9007 (development): megb() stops when tuning fails
+
+* **Default change.** When the tuning run of `megb(tune = TRUE)` fails, `megb()` now stops with an error. Before, it warned and continued with the reference parameters (depth 2, `min_child_weight` 10), so a run of tuned fits could hold untuned ones that were easy to miss. This happened in tuned runs on 12f3dd0, where LightGBM ran out of memory inside the tuner. `options(megb.tune_failure = "warn")` restores the warning, and `megb_model$tune` is then `list(failed = TRUE, error = )`. Fits whose tuning succeeds are unchanged.
+
 # povmap 1.0.8.9006 (development): LightGBM with random split thresholds in megb()
 
 * **Default change.** The default `gbm_engine` of `megb()` is `"lightgbm"`, set by the option `megb.gbm_engine`. fastmegb fits the model, as with xgboost, with its LightGBM default that draws each split threshold at random (`extra_trees = TRUE` in `fastmegb::megb_params()`). Against xgboost this lowered the RMSE of unsampled area estimates by about 5 to 15 percent in EU-SILC and synthetic tests, by 2 to 6 percent in two Malawi simulations, and by 5 to 8 percent in census-based simulations for Brazil and Mexico. Sampled areas also improved slightly. It needs a fastmegb version with the LightGBM engine (15 Dec 2026 or later). With an older fastmegb the default falls back to xgboost with a message.
