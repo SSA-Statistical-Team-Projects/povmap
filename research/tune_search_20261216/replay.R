@@ -26,7 +26,9 @@ prep <- function(r) {
   list(U = U, SE2 = r$SE2, n_d = r$n_d, folds = folds, G = G, tab = tab,
        x = cbind(log2(tab$max_depth), log10(tab$min_child_weight)),
        fit_secs = tab$seconds / (2 * K_OUT), acc = r$acc,
-       in36 = tab$max_depth <= 8 & tab$min_child_weight <= 300)
+       in36 = tab$max_depth <= 8 & tab$min_child_weight <= 300,
+       # leaf-cap ratio: 2^depth over the most leaves a fit on ~72% of the rows can have
+       r = 2^tab$max_depth / (0.72 * sum(r$n_d) / tab$min_child_weight))
 }
 
 # The reference rule of megb_tune over candidate rows `fin` (row 1 = reference), with
@@ -170,7 +172,7 @@ local_search <- function(P, k = 5L, cands = seq_len(P$G)) {
 
 ## ---- strategies ---------------------------------------------------------------
 strategies <- function(P) {
-  all <- seq_len(P$G); s36 <- which(P$in36)
+  all <- seq_len(P$G); s36 <- which(P$in36); pr1 <- sort(unique(c(1L, which(P$r <= 1))))
   det <- list(
     none = function() result(P, ledger(P), 1L),
     full49 = function() full(P, all), full36 = function() full(P, s36),
@@ -183,7 +185,15 @@ strategies <- function(P) {
     local49_k5 = function() local_search(P, 5),
     bo49_n12_k5 = function() bo(P, 12, 5), bo49_n16_k5 = function() bo(P, 16, 5),
     bo49_n20_k5 = function() bo(P, 20, 5),
-    bo49_n16_q4_k5 = function() bo(P, 16, 5, q = 4L))
+    bo49_n16_q4_k5 = function() bo(P, 16, 5, q = 4L),
+    # pruned grids: drop cells whose depth cannot be used (r > 1), reference kept
+    p1_halv_k5 = function() halving(P, pr1, 5),
+    p1_sh_1_3_10 = function() sh_folds(P, pr1, c(1, 3, 10), c(8, 4)),
+    p1_sh_1_2_5_10 = function() sh_folds(P, pr1, c(1, 2, 5, 10), c(12, 6, 3)),
+    p1_sh_2_5_10 = function() sh_folds(P, pr1, c(2, 5, 10), c(8, 4)),
+    p1_local_k5 = function() local_search(P, 5, pr1),
+    p1_bo_n12_k5 = function() bo(P, 12, 5, cands = pr1),
+    p36_sh_1_2_5_10 = function() sh_folds(P, s36, c(1, 2, 5, 10), c(18, 8, 4)))
   rnd <- list(
     rand49_m12_k5 = function() halving(P, sample(all[-1], 11), 5),
     rand49_m18_k5 = function() halving(P, sample(all[-1], 17), 5),
@@ -230,7 +240,8 @@ ms <- function(z) sprintf("%+.3f (%.3f)", mean(z), sd(z) / sqrt(length(z)))
 ord <- c("none", "oracle49", "full49", "full36", "halv36_k8", "halv49_k8", "halv49_k5", "halv49_k3",
          "race49_f1_m18_k5", "sh49_1_3_10", "sh49_2_5_10", "sh49_1_2_5_10", "local49_k5",
          "rand49_m12_k5", "rand49_m18_k5", "rand49_m24_k8", "hyperband49",
-         "bo49_n12_k5", "bo49_n16_k5", "bo49_n20_k5", "bo49_n16_q4_k5")
+         "bo49_n12_k5", "bo49_n16_k5", "bo49_n20_k5", "bo49_n16_q4_k5",
+         "p1_halv_k5", "p1_sh_1_3_10", "p1_sh_1_2_5_10", "p1_sh_2_5_10", "p1_local_k5", "p1_bo_n12_k5", "p36_sh_1_2_5_10")
 ord <- intersect(ord, unique(a$method))
 for (des in c("ALL", sort(unique(a$design)))) {
   b <- if (des == "ALL") a else a[a$design == des, ]
