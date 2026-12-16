@@ -14,11 +14,11 @@ synth <- function(seed, additive, D = 150, n_ea = 60, n_smp_dom = 100, n_smp_ea 
        truth = tapply(pop$y, pop$dom, mean))
 }
 data("eusilcA_pop", package = "povmap")
-eusilc <- function(seed, what) {
+eusilc <- function(seed, what, frac = 0.08) {
   set.seed(seed); pop <- eusilcA_pop; pop$dom <- as.character(pop$district)
   pop$pov <- as.numeric(pop$eqIncome < 0.6 * median(pop$eqIncome))
   doms <- unique(pop$dom); sdoms <- sample(doms, 70)
-  smp <- do.call(rbind, lapply(sdoms, function(d) { r <- pop[pop$dom == d, ]; k <- min(nrow(r), max(8, round(nrow(r) * 0.08)))
+  smp <- do.call(rbind, lapply(sdoms, function(d) { r <- pop[pop$dom == d, ]; k <- min(nrow(r), max(8, round(nrow(r) * frac)))
     s <- r[sample(nrow(r), k), ]; s$w <- nrow(r) / k; s }))
   cv <- c("eqsize","cash","self_empl","unempl_ben","age_ben","surv_ben","sick_ben","dis_ben","rent","fam_allow","house_allow","cap_inv","tax_adj")
   if (what == "pov") list(smp = smp, pop = pop, outcome = "pov", cov = cv, tr = "no", truth = tapply(pop$pov, pop$dom, mean))
@@ -39,6 +39,8 @@ synth_rare <- function(seed, D = 150, n_ea = 60, n_smp_dom = 100, n_smp_ea = 15,
   list(smp = smp, pop = pop, outcome = "y", cov = c(paste0("x", 1:p), "xm"), tr = "no",
        truth = tapply(pop$y, pop$dom, mean))
 }
+# Larger samples (about 3 times the rows), to test rules that depend on n.
 make <- function(design, seed) switch(design, synth_rare = synth_rare(seed),
+  synth_int_l = synth(seed, FALSE, n_smp_ea = 45), eusilc_pov_l = eusilc(seed, "pov", frac = 0.24),
   synth_add = synth(seed, TRUE), synth_int = synth(seed, FALSE),
   eusilc_pov = eusilc(seed, "pov"), eusilc_log = eusilc(seed, "log"))
