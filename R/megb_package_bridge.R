@@ -126,7 +126,10 @@ predict.povmap_ri <- function(object, newdata = NULL, allow.new.levels = TRUE, .
 
 # Choice of the boosting parameters by fastmegb::megb_tune(), with the EM settings of
 # the point fit. Returns the megb_tune object, or NULL when the installed fastmegb
-# has no megb_tune() (with a message) or tuning fails (with a warning). The random number stream is saved and
+# has no megb_tune() (with a message). If tuning fails, megb() stops, since an untuned fit in a tuned run
+# would be wrong without notice (until 16 Dec 2026 it warned and continued). With
+# options(megb.tune_failure = "warn") it warns instead and returns list(failed = TRUE, error = <message>),
+# and the fit keeps the reference parameters. The random number stream is saved and
 # restored, so the point fit that follows draws the same numbers as without tuning.
 .megb_tune_params <- function(Y, X, dom, weights, gradient_params, cv_folds, early_stopping,
                               cv_nfold, em_maxit, em_tol, em_stop, em_combine,
@@ -155,16 +158,25 @@ predict.povmap_ri <- function(object, newdata = NULL, allow.new.levels = TRUE, .
     else if (exists(".Random.seed", envir = globalenv(), inherits = FALSE))
       rm(".Random.seed", envir = globalenv())
   }, add = TRUE)
-  # A failed tuning run (for example too few domains for the inner folds) keeps the
-  # reference parameters with a warning instead of stopping the whole fit.
+  # A failed tuning run (for example a failed memory allocation) stops megb(), unless
+  # options(megb.tune_failure = "warn") asks to keep the reference parameters.
+  on_fail <- getOption("megb.tune_failure", "stop")
+  if (!identical(on_fail, "stop") && !identical(on_fail, "warn"))
+    stop("options(megb.tune_failure) must be \"stop\" or \"warn\".", call. = FALSE)
   tryCatch(
     fastmegb::megb_tune(Y, data.matrix(X), dom, weights = weights, grid = grid,
                         params = gradient_params, control = ctl, seed = seed,
                         cores = tune_cores),
     error = function(e) {
-      warning("Tuning failed (", conditionMessage(e), "), so the parameters are not tuned. ",
-              "Set tune = FALSE to skip tuning.", call. = FALSE)
-      NULL
+      if (identical(on_fail, "stop"))
+        stop("Tuning failed (", conditionMessage(e), "). megb() stops so that the fit is not left ",
+             "untuned without notice. Set tune = FALSE to fit without tuning, or ",
+             "options(megb.tune_failure = \"warn\") to continue with the reference parameters.",
+             call. = FALSE)
+      warning("Tuning failed (", conditionMessage(e), "), so the parameters are not tuned ",
+              "(options(megb.tune_failure = \"warn\")). The result records this in megb_model$tune$failed.",
+              call. = FALSE)
+      list(failed = TRUE, error = conditionMessage(e))
     })
 }
 

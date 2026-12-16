@@ -426,8 +426,10 @@ change in the EM settings, such as \code{em_tol}, can change the choice. It cost
 about 225 extra fits with the default grid and search, run in parallel on
 \code{tune_cores} cores. The lightgbm and xgboost engines only, and it needs a fastmegb version
 with \code{megb_tune()}. Otherwise it is skipped with a message. If tuning fails,
-for example with too few sampled domains for the folds, \code{megb()} warns and
-keeps the reference parameters. The choice is returned in \code{megb_model$tune}. When not supplied, the default is taken from
+for example when memory runs out, \code{megb()} stops with an error, so that a fit
+is never left untuned without notice. \code{options(megb.tune_failure = "warn")}
+warns instead and keeps the reference parameters, and \code{megb_model$tune} is then
+\code{list(failed = TRUE, error = )}. The choice is returned in \code{megb_model$tune}. When not supplied, the default is taken from
 \code{getOption("megb.tune", TRUE)}.}
 
 \item{tune_grid}{the grid for \code{fastmegb::megb_tune()}. \code{NULL} (default)

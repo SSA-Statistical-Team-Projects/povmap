@@ -88,16 +88,21 @@ test_that("tune and tune_cores are validated", {
   expect_error(megb_bench_run(cfg, tune_cores = 0), "tune_cores must be a whole number")
 })
 
-test_that("a failed tuning run warns and keeps the reference parameters", {
+test_that("a failed tuning run stops megb by default, and warns only when asked", {
   skip_if_not_installed("fastmegb")
   skip_if_not(exists("megb_tune", envir = asNamespace("fastmegb"), inherits = FALSE))
-  local_mocked_bindings(megb_tune = function(...) stop("too few domains"), .package = "fastmegb")
+  local_mocked_bindings(megb_tune = function(...) stop("std::bad_alloc"), .package = "fastmegb")
   set.seed(1)
   X <- data.frame(x = rnorm(20))
-  expect_warning(
-    r <- povmap:::.megb_tune_params(rnorm(20), X, rep(letters[1:4], 5), NULL, list(eta = 0.3),
-                                    "domain", TRUE, 2L, 2L, NULL, "plateau", "average",
-                                    NULL, 1L, 1L),
-    "Tuning failed \\(too few domains\\)")
-  expect_null(r)
+  tp <- function() povmap:::.megb_tune_params(rnorm(20), X, rep(letters[1:4], 5), NULL, list(eta = 0.3),
+                                              "domain", TRUE, 2L, 2L, NULL, "plateau", "average",
+                                              NULL, 1L, 1L)
+  withr::local_options(megb.tune_failure = NULL)
+  expect_error(tp(), "Tuning failed \\(std::bad_alloc\\).*tune = FALSE")
+  withr::local_options(megb.tune_failure = "warn")
+  expect_warning(r <- tp(), "Tuning failed \\(std::bad_alloc\\)")
+  expect_true(r$failed)
+  expect_identical(r$error, "std::bad_alloc")
+  withr::local_options(megb.tune_failure = "ignore")
+  expect_error(tp(), "must be \"stop\" or \"warn\"")
 })
