@@ -108,15 +108,20 @@
   sha <- d$RemoteSha
   list(povmap_version = as.character(d$Version), remote_sha = if (is.null(sha)) NA_character_ else as.character(sha),
        povmap_lib = normalizePath(dirname(find.package("povmap")), winslash = "/", mustWork = FALSE),
-       xgboost_version = as.character(utils::packageVersion("xgboost")))
+       xgboost_version = as.character(utils::packageVersion("xgboost")),
+       fastmegb_lib = normalizePath(getNamespaceInfo(loadNamespace("fastmegb"), "path"), winslash = "/", mustWork = FALSE),
+       fastmegb_version = as.character(getNamespaceVersion(loadNamespace("fastmegb"))),
+       lightgbm_version = tryCatch(as.character(utils::packageVersion("lightgbm")), error = function(e) NA_character_))
 }
 
-# Runs on every worker: stop unless it loaded the same povmap (version, RemoteSha, library) and xgboost version as the main process, then keep the per-fit state.
+# Runs on every worker: stop unless it loaded the same povmap (version, RemoteSha, library), fastmegb (version, library), xgboost
+# and lightgbm versions as the main process, then keep the per-fit state.
 # A worker starts a fresh R session, so a user-level .Rprofile that changes .libPaths() can put another povmap build there.
 .megb_par_init <- function(S, expect) {
   got <- .megb_pkg_id()
   if (!identical(got, expect)) {
-    fmt <- function(z) sprintf("povmap %s (RemoteSha %s) from %s, xgboost %s", z$povmap_version, z$remote_sha, z$povmap_lib, z$xgboost_version)
+    fmt <- function(z) sprintf("povmap %s (RemoteSha %s) from %s, fastmegb %s from %s, xgboost %s, lightgbm %s", z$povmap_version,
+                               z$remote_sha, z$povmap_lib, z$fastmegb_version, z$fastmegb_lib, z$xgboost_version, z$lightgbm_version)
     stop("leaves_only bootstrap: a worker loaded a different build than the main process.
   main  : ", fmt(expect), "
   worker: ", fmt(got),
