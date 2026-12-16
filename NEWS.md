@@ -1,3 +1,7 @@
+# povmap 1.0.8.9008 (development): bootstrap workers check fastmegb and lightgbm
+
+* The parallel `leaves_only` bootstrap of `megb()` already stopped when a worker loaded another povmap or xgboost build than the main session. It now also checks the fastmegb installation and version and the lightgbm version, which the LightGBM bootstrap uses on the workers. An older fastmegb first on a worker's library path stops the call with a message, instead of running silently. Results are unchanged.
+
 # povmap 1.0.8.9007 (development): megb() stops when tuning fails
 
 * **Default change.** When the tuning run of `megb(tune = TRUE)` fails, `megb()` now stops with an error. Before, it warned and continued with the reference parameters (depth 2, `min_child_weight` 10), so a run of tuned fits could hold untuned ones that were easy to miss. This happened in tuned runs on 12f3dd0, where LightGBM ran out of memory inside the tuner. `options(megb.tune_failure = "warn")` restores the warning, and `megb_model$tune` is then `list(failed = TRUE, error = )`. Fits whose tuning succeeds are unchanged.

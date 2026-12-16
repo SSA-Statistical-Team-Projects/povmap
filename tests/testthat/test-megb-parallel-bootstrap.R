@@ -69,6 +69,8 @@ test_that("the parallel bootstrap reports failed replicates and refuses a worker
   expect_error(povmap:::.megb_par_init(NULL, modifyList(id, list(povmap_version = "0.0.0"))), "different build")
   expect_error(povmap:::.megb_par_init(NULL, modifyList(id, list(remote_sha = "deadbeef"))), "different build")
   expect_error(povmap:::.megb_par_init(NULL, modifyList(id, list(povmap_lib = "Z:/elsewhere"))), "different build")
+  expect_error(povmap:::.megb_par_init(NULL, modifyList(id, list(fastmegb_lib = "Z:/elsewhere"))), "different build")
+  expect_error(povmap:::.megb_par_init(NULL, modifyList(id, list(lightgbm_version = "0.0.1"))), "different build")
   skip_if_dev_povmap()
   # replicates that come back empty are counted and their messages returned in a warning (here every replicate fails: the state sent to the worker is empty)
   old <- Sys.getenv("OMP_NUM_THREADS"); Sys.setenv(OMP_NUM_THREADS = "1"); on.exit(Sys.setenv(OMP_NUM_THREADS = old), add = TRUE)
