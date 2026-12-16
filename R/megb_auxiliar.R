@@ -104,6 +104,31 @@ data_info <- function(dom_name, pop, smp) {
   else rep(0, length(domains))
 }
 
+# Internal: the benchmark groups that have a target in the real fit. benchmark_xgb_level leaves every other group
+# unbenchmarked (Mean_bench = Mean), for example a group with no sampled unit under internal benchmarking, or a group
+# missing from (or NA in) a supplied target. The bootstrap must leave those groups unbenchmarked too, so it draws no
+# target error for them and needs no standard error for them. The rule is the one benchmark_xgb_level applies: a
+# numeric target counts where it is finite, and an internal target counts where the weighted sample mean of the
+# outcome is finite. `benchmark` is the user's benchmark, or a data.frame with columns benchmark_level and Mean.
+.megb_bench_target_groups <- function(benchmark, fwk, benchmark_level, fixed) {
+  if (is.data.frame(benchmark))
+    benchmark <- stats::setNames(as.numeric(benchmark[["Mean"]]), as.character(benchmark[[benchmark_level]]))
+  if (is.numeric(benchmark)) return(unique(names(benchmark)[is.finite(benchmark)]))
+  y <- fwk$smp_data[[paste0(fixed[2])]]
+  g <- as.character(fwk$smp_data[[benchmark_level]])
+  w <- if (is.null(fwk$smp_weights)) rep(1, length(y)) else fwk$smp_data[[fwk$smp_weights]]
+  ok <- is.finite(y) & is.finite(w) & !is.na(g)
+  m <- tapply(y[ok] * w[ok], g[ok], sum) / tapply(w[ok], g[ok], sum)
+  names(m)[is.finite(m)]
+}
+
+# Internal: the benchmark group of each domain, NA where the group has no target, so that perturb_benchmark leaves it alone.
+.megb_keep_targeted <- function(grp, target_groups) {
+  grp <- as.character(grp)
+  if (!is.null(target_groups)) grp[!grp %in% target_groups] <- NA_character_
+  grp
+}
+
 # Internal: the B x G draws of the benchmark-target error, N(0, se_g^2), shared by perturb_benchmark and
 # bench_target = "truth". Generated once from a stream of their own (seed + 7919); the caller RNG state is restored.
 # Returns list(draws = B x G matrix named by group, with attribute "se" the per-group SD). `what` prefixes the messages.
