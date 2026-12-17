@@ -44,7 +44,7 @@
 #'   population predictions are back-transformed before domain aggregation.
 #' @param mse logical. If \code{TRUE} (default), runs the parametric bootstrap
 #'   to quantify uncertainty. The form of the resulting summary is controlled
-#'   by \code{mse_type}.
+#'   by \code{mse_type} and \code{ci_type}.
 #'   The EM loop runs until the stopping rule set by \code{em_stop} and
 #'   \code{em_tol} is met, or for at most \code{em_maxit} iterations. If
 #'   \eqn{\sigma_u} collapses toward zero, that typically reflects
@@ -171,12 +171,15 @@
 #'   It then estimates the variance components on a resample of whole sampled areas, draws
 #'   each sampled area's effect given the sample and each unsampled area's from
 #'   \eqn{N(0, \sigma_u^2)}, and, with \code{boot_truth = "ea"}, draws an error for every census
-#'   EA as the J3 bootstrap does (a sampled EA given its own residual). \code{Var} is the mean
-#'   squared deviation of the draws from the point estimate, and the interval is the draws'
-#'   percentile interval. Point estimates are unchanged. The draws, the drawn variance
+#'   EA as the J3 bootstrap does (a sampled EA given its own residual). With \code{mse_type = "mse"}
+#'   (default) \code{var} is the MSE, the mean squared deviation of the draws from the point
+#'   estimate. With \code{"var"} it is the variance of the draws, which leaves out the shift of their
+#'   mean from the point estimate. The interval is the draws' percentile interval
+#'   (\code{ci_type = "percentile"}, default) or the normal interval (\code{"normal"}). Point
+#'   estimates are unchanged. The draws, the drawn variance
 #'   components and the shift of the draws' mean from the point estimate are in
-#'   \code{boot_diag$simulation}. Needs \code{transformation = "no"}, the lightgbm or
-#'   xgboost engine and \code{mse_type = "var"}. The benchmarked draws use the point
+#'   \code{boot_diag$simulation}. Needs \code{transformation = "no"} and the lightgbm or
+#'   xgboost engine. The benchmarked draws use the point
 #'   estimate's target, and \code{perturb_benchmark} is not available.
 #' @param psu optional name of a column of \code{smp_data} with PSU ids, for
 #'   \code{uncertainty = "simulation"}. Rows of one area with the same id are resampled
@@ -244,7 +247,7 @@
 #'   below zero. \code{"truncated"} cuts the interval at 0 for a non-negative outcome and
 #'   at 1 for an outcome in [0, 1]. A truth cannot lie beyond those bounds, so coverage is
 #'   unchanged and only the reported interval is shorter. \code{"logit"} (outcome in
-#'   [0, 1], \code{mse_type = "var"}) forms the basic bootstrap interval from the
+#'   [0, 1], \code{ci_type = "basic"} or \code{"percentile"}) forms the basic bootstrap interval from the
 #'   errors on the logit scale, \eqn{logit(\hat\theta^*) - logit(\theta^*)}, with
 #'   values clamped to [1e-4, 1 - 1e-4], and maps it back. It stays inside (0, 1) and is
 #'   asymmetric near the bounds. Its coverage can differ from the original interval and
@@ -337,18 +340,25 @@
 #'   holds for low-dimensional linear FE models but \emph{not} for boosted
 #'   trees, where it typically understates SE by an order of magnitude. Use
 #'   only if you explicitly want the classical-EBLUP variance decomposition.
-#' @param mse_type one of \code{"var"} (default) or \code{"mse"}. \code{"var"}
-#'   reports the variance of the bootstrap prediction errors (each replicate's
-#'   domain mean minus its bootstrap truth, centred per domain) and forms the CI
-#'   as the basic bootstrap interval: the point estimate minus the errors' upper
-#'   and lower quantiles (the quantiles were added before 5 Oct 2026). Benchmarked CIs use the centred residual
-#'   between benchmarked-bootstrap and bootstrap-truth, again as in \code{xgb}.
-#'   \code{"mse"} reports the prediction MSE \eqn{E[(\hat\theta-\theta)^2]} —
-#'   computed in transformed space and back-mapped via the delta method for the
-#'   unbenchmarked estimator, and directly in original space for the
-#'   benchmarked estimator — and uses a normal-approximation CI. \code{"mse"}
-#'   is generally wider than \code{"var"} because it includes the irreducible
-#'   variability of the random effect.
+#' @param mse_type one of \code{"mse"} (default) or \code{"var"}. Both start from the
+#'   bootstrap errors, each replicate's area estimate minus its bootstrap truth, on the reporting
+#'   scale. With \code{boot_truth = "ea"} the truth includes the J3 EA term. \code{"mse"} reports
+#'   the bootstrap MSE, the mean over the replicates of the squared error, which includes the
+#'   bootstrap bias. \code{"var"} reports the variance of the errors. It excludes the bootstrap
+#'   bias, which \code{boot_bias} reports separately. Benchmarked values use the benchmarked
+#'   replicates against the same truth. The default was \code{"var"} until 17 Dec 2026. Until
+#'   then \code{"mse"} was computed on the model scale and mapped back by the delta method for
+#'   transformed outcomes. It is now computed on the reporting scale for every transformation.
+#'   \code{\link{megb_recompute_uncertainty}} turns a saved fit from one measure into the other
+#'   without refitting.
+#' @param ci_type the interval. With the bootstrap, \code{"basic"} or \code{"normal"}.
+#'   \code{"basic"} is the basic bootstrap interval, the estimate minus the upper and lower
+#'   quantiles of the centred errors, so it excludes the bootstrap bias. \code{"normal"} is the
+#'   estimate plus or minus \eqn{z} times the root of the value set by \code{mse_type}.
+#'   \code{NULL} (default) pairs the interval with the measure, \code{"normal"} with
+#'   \code{mse_type = "mse"} (the default from 17 Dec 2026) and \code{"basic"} with \code{"var"}
+#'   (the default before). With
+#'   \code{uncertainty = "simulation"}, \code{"percentile"} (default) or \code{"normal"}.
 #' @param B number of parametric bootstrap iterations for MSE estimation.
 #'   Defaults to \code{100}.
 #' @param bootstrap_cores number of cores for parallel bootstrap. \code{0} or
@@ -491,13 +501,17 @@
 #'     \item{\code{ind}}{data frame of domain-level point estimates
 #'       (\code{Domain}, \code{Mean}).}
 #'     \item{\code{var}}{data frame of uncertainty estimates (\code{Domain},
-#'       \code{Mean}): with \code{mse_type = "var"} the variance of the centred
-#'       bootstrap prediction errors, with \code{"mse"} the delta-method-corrected
-#'       MSE; \code{NULL} if \code{mse = FALSE}.}
+#'       \code{Mean}, and \code{Var_bench} with a benchmark). With \code{mse_type = "mse"}
+#'       (default) the bootstrap MSE, with \code{"var"} the variance of the bootstrap
+#'       errors. The element keeps its name for compatibility. \code{mse_type} in the
+#'       result says which it holds. \code{NULL} if \code{mse = FALSE}.}
 #'     \item{\code{CI}}{data frame of confidence intervals (\code{Domain},
-#'       \code{Lower}, \code{Upper}): with \code{mse_type = "var"} the basic
-#'       bootstrap interval from the prediction-error quantiles, with \code{"mse"}
-#'       a normal approximation; \code{NULL} if \code{mse = FALSE}.}
+#'       \code{Lower}, \code{Upper}). With \code{ci_type = "normal"} (default with
+#'       \code{mse_type = "mse"}) the estimate plus or minus \eqn{z} times the root of
+#'       \code{var}, with \code{"basic"} (default with \code{"var"}) the basic bootstrap
+#'       interval. \code{NULL} if \code{mse = FALSE}.}
+#'     \item{\code{mse_type}, \code{ci_type}}{the measure in \code{var} and the
+#'       interval in \code{CI}, with \code{mse = TRUE}.}
 #'     \item{\code{yhat}}{data frame of back-transformed sample-unit predictions
 #'       (\code{obs_id}, \code{hat}).}
 #'     \item{\code{model}}{the fitted GB model object (the LightGBM or xgboost
@@ -513,10 +527,10 @@
 #'       (\code{Domain}, \code{Bias}, \code{Bias_se}, and \code{Bias_bench},
 #'       \code{Bias_bench_se} with a benchmark): the mean over the replicates of
 #'       the estimate minus its bootstrap truth, on the reporting scale, with its
-#'       Monte Carlo standard error. \code{mse_type = "var"} leaves the bias out
-#'       of \code{var} and \code{CI}, and \code{megb()} gives a message when
-#'       the squared bias exceeds a quarter of the variance in some areas.
-#'       \code{mse_type = "mse"} includes the squared bias. \code{NULL} if
+#'       Monte Carlo standard error. \code{mse_type = "mse"} includes the squared
+#'       bias. \code{mse_type = "var"} and the basic interval leave it out, and
+#'       \code{megb()} gives a message when the squared bias exceeds a quarter of the
+#'       variance in some areas. \code{NULL} if
 #'       \code{mse = FALSE}.}
 #'   }
 #'
@@ -567,7 +581,8 @@ megb <- function(fixed,
                  domains,
                  transformation   = "no",
                  mse              = TRUE,
-                 mse_type         = c("var", "mse"),
+                 mse_type         = c("mse", "var"),
+                 ci_type          = NULL,
                  bootstrap_refit  = c("leaves_only", "full", "lmm_only"),
                  bench_target     = c("truth", "fixed"),
                  B                = 100,
@@ -661,8 +676,6 @@ megb <- function(fixed,
       stop("uncertainty = \"simulation\" supports transformation = \"no\" only so far.")
     if (!.megb_fm_engine(gbm_engine))
       stop("uncertainty = \"simulation\" needs gbm_engine = \"lightgbm\" or \"xgboost\".")
-    if (!missing(mse_type) && identical(match.arg(mse_type), "mse"))
-      stop("uncertainty = \"simulation\" reports the variance of the draws. Leave mse_type at \"var\".")
     if (isTRUE(perturb_benchmark))
       stop("uncertainty = \"simulation\" does not draw benchmark target errors yet. Set perturb_benchmark = FALSE.")
     if (isTRUE(boot_synthetic)) stop("boot_synthetic = TRUE needs uncertainty = \"bootstrap\".")
@@ -672,9 +685,17 @@ megb <- function(fixed,
   } else if (!is.null(psu)) {
     stop("psu is used by uncertainty = \"simulation\" only.")
   }
+  # ci_type: the interval. "basic" is the basic bootstrap interval from the centred error quantiles, the default
+  # with mse_type = "var". "normal" is the estimate plus or minus z times the root of the reported value, the
+  # default with mse_type = "mse". "percentile" (default with the simulation) is the draws' percentile interval.
+  ci_choices <- if (uncertainty == "simulation") c("percentile", "normal") else c("basic", "normal")
+  if (is.null(ci_type)) ci_type <- if (uncertainty == "simulation") "percentile" else if (mse_type == "mse") "normal" else "basic"
+  if (!is.character(ci_type) || length(ci_type) != 1L || !ci_type %in% ci_choices)
+    stop("ci_type must be one of ", paste0("\"", ci_choices, "\"", collapse = " or "),
+         " with uncertainty = \"", uncertainty, "\".")
   ci_scale        <- match.arg(ci_scale)
-  if (ci_scale == "logit" && match.arg(mse_type) != "var")
-    stop("ci_scale = \"logit\" needs mse_type = \"var\".")
+  if (ci_scale == "logit" && ci_type == "normal")
+    stop("ci_scale = \"logit\" needs ci_type = \"basic\" (bootstrap) or \"percentile\" (simulation).")
   boot_synthetic  <- isTRUE(boot_synthetic)
   em_stop         <- match.arg(em_stop)
   em_combine      <- match.arg(em_combine)
@@ -1277,38 +1298,44 @@ megb <- function(fixed,
     bm_perturbation <- mse_estimated$benchmark_perturbation
   }
 
-  # ── 7. Variance / MSE and CI ─────────────────────────────────────────────────
-  # mse_type = "var" (default, mirrors xgb): empirical bootstrap variance and
-  #   quantile-based CIs in original space. Benchmarked CIs use the centred
-  #   residual (boot_bench - boot_truth) recentred at the point benchmark, as
-  #   in xgb.R.
-  # mse_type = "mse": prediction MSE in original space. Unbenchmarked MSE is
-  #   computed in transformed space from the bootstrap and back-mapped via the
-  #   delta method; benchmarked MSE is computed directly in original space.
-  #   CIs use a normal approximation around the point estimate.
+  # ── 7. MSE / variance and CI ─────────────────────────────────────────────────
+  # mse_type = "mse" (default from 17 Dec 2026): the bootstrap MSE, the mean over the replicates of
+  #   (estimate - truth)^2 on the reporting scale. mse_type = "var": the variance of those errors.
+  # ci_type = "basic" (default with "var"): the basic bootstrap interval from the centred error quantiles.
+  #   ci_type = "normal" (default with "mse"): estimate +/- z * sqrt(reported value).
+  # Benchmarked values use the benchmarked replicates against the same truth.
   var_df       <- NULL
   ci_df        <- NULL
   var_bench_df <- NULL
   ci_bench_df  <- NULL
 
   if (mse && !is.null(mse_estimated$simulation)) {
-    # ── 7-sim. uncertainty = "simulation": the draws are draws of the area mean given the sample. The reported
-    # Var is the mean squared deviation of the draws from the point estimate (their variance plus the squared
-    # shift of their mean from the point estimate), and the interval is the draws' percentile interval. ──
+    # ── 7-sim. uncertainty = "simulation": the draws are draws of the area mean given the sample. With
+    # mse_type = "mse" (default) the reported value is the MSE, the mean squared deviation of the draws from the
+    # point estimate (their variance plus the squared shift of their mean from the point estimate). With "var"
+    # it is the variance of the draws, which leaves the shift out. The interval is the draws' percentile
+    # interval (ci_type = "percentile", default) or the point estimate plus or minus z times the root of the
+    # reported value (ci_type = "normal"). ──
     sim   <- mse_estimated$simulation
     alpha <- 1 - conf_level
     sim_tab <- function(est_df, draws) {
       est_df$Domain <- as.character(est_df$Domain)
       i <- match(est_df$Domain, as.character(sim$domains))
       dr <- draws[i, , drop = FALSE]
+      m <- if (mse_type == "mse") rowMeans((dr - est_df$Mean)^2, na.rm = TRUE) else
+        apply(dr, 1, stats::var, na.rm = TRUE)
       q <- function(z, pr) apply(z, 1, stats::quantile, probs = pr, na.rm = TRUE, names = FALSE)
-      lo <- q(dr, alpha / 2); hi <- q(dr, 1 - alpha / 2)
+      if (ci_type == "normal") {
+        z_val <- stats::qnorm(1 - alpha / 2)
+        lo <- est_df$Mean - z_val * sqrt(pmax(m, 0)); hi <- est_df$Mean + z_val * sqrt(pmax(m, 0))
+      } else {
+        lo <- q(dr, alpha / 2); hi <- q(dr, 1 - alpha / 2)
+      }
       if (ci_scale == "logit") {
         eps <- 1e-4; lg <- function(p) stats::qlogis(pmin(pmax(p, eps), 1 - eps))
         lo <- stats::plogis(q(lg(dr), alpha / 2)); hi <- stats::plogis(q(lg(dr), 1 - alpha / 2))
       }
-      list(var = data.frame(Domain = est_df$Domain, Mean = rowMeans((dr - est_df$Mean)^2, na.rm = TRUE),
-                            stringsAsFactors = FALSE),
+      list(var = data.frame(Domain = est_df$Domain, Mean = m, stringsAsFactors = FALSE),
            ci = data.frame(Domain = est_df$Domain, Lower = lo, Upper = hi, stringsAsFactors = FALSE),
            shift = rowMeans(dr, na.rm = TRUE) - est_df$Mean)
     }
@@ -1373,136 +1400,46 @@ megb <- function(fixed,
       list(Lower = stats::plogis(lg(est) - EL$q_hi[idx]), Upper = stats::plogis(lg(est) - EL$q_lo[idx]))
     }
 
-    if (mse_type == "var") {
-
-      # ── 7a-var. Unbenchmarked: centred residuals of (boot - boot_truth) ──
-      # For a mixed-effects estimator the target of inference is the realised
-      # domain mean (which depends on u_d), so the natural uncertainty summary
-      # is the prediction error against the bootstrap truth, not the variance
-      # of the bootstrap estimates alone. This is symmetric with how the
-      # benchmarked CI is computed below and with the "mse" path.
-      tau_b_orig <- mse_estimated$tau_b_orig         # D × B' (original space)
-      truth_u    <- mse_estimated$tau_star_orig_unb  # truth restricted to same B'
-
-      resid_u <- tau_b_orig - truth_u
-      EB <- .megb_error_interval(resid_u, alpha)
-
-      ind$Domain <- as.character(ind$Domain)
-      idx        <- match(ind$Domain, boot_domains)
-
-      var_df <- data.frame(Domain = ind$Domain, Mean = EB$var[idx],
-                           stringsAsFactors = FALSE)
-
-      ci_df <- data.frame(
-        Domain = ind$Domain,
-        Lower  = ind$Mean - EB$q_hi[idx],
-        Upper  = ind$Mean - EB$q_lo[idx],
-        stringsAsFactors = FALSE
-      )
-      if (use_logit) {
-        LC <- logit_ci(ind$Mean, tau_b_orig, truth_u, idx)
-        ci_df$Lower <- LC$Lower; ci_df$Upper <- LC$Upper
+    # ── 7a. Unbenchmarked and 7b. benchmarked ──
+    # The errors of the replicates on the reporting scale, each replicate's area estimate minus its bootstrap
+    # truth (with boot_truth = "ea" the truth carries the J3 EA term). mse_type = "mse" (default) reports their
+    # mean square, the bootstrap MSE, which includes the bootstrap bias. mse_type = "var" reports their
+    # variance, which leaves the bootstrap bias out. ci_type = "normal" (default with "mse") is the estimate plus or minus
+    # z times the root of the reported value. ci_type = "basic" is the basic bootstrap interval, the estimate
+    # minus the upper and lower quantiles of the centred errors. NULL pairs basic with var, normal with mse. Both matrices of a pair are restricted to the
+    # same kept replicates by mse_megb.
+    uncert_tab <- function(est_df, boot, truth) {
+      est_df$Domain <- as.character(est_df$Domain)
+      i   <- match(est_df$Domain, boot_domains)
+      err <- boot - truth
+      EB  <- .megb_error_interval(err, alpha)
+      m   <- if (mse_type == "mse") rowMeans(err^2, na.rm = TRUE)[i] else EB$var[i]
+      if (ci_type == "normal") {
+        lo <- est_df$Mean - z_val * sqrt(pmax(m, 0)); hi <- est_df$Mean + z_val * sqrt(pmax(m, 0))
+      } else if (use_logit) {
+        LC <- logit_ci(est_df$Mean, boot, truth, i); lo <- LC$Lower; hi <- LC$Upper
+      } else {
+        lo <- est_df$Mean - EB$q_hi[i]; hi <- est_df$Mean - EB$q_lo[i]
       }
-      ci_df <- clamp_ci(ci_df)
+      list(var = data.frame(Domain = est_df$Domain, Mean = m, stringsAsFactors = FALSE),
+           ci  = clamp_ci(data.frame(Domain = est_df$Domain, Lower = lo, Upper = hi, stringsAsFactors = FALSE)))
+    }
 
-      # ── 7b-var. Benchmarked: var/quantiles of (boot_bench - boot_truth) ──
-      # Both matrices are restricted to the same kept iterations by mse_megb,
-      # so column counts match without further index gymnastics.
-      if (!is.null(benchmark) && !is.null(mse_estimated$tau_b_bench) &&
-          !is.null(mse_estimated$tau_star_orig_bench)) {
-        tau_b_bench <- mse_estimated$tau_b_bench
-        truth_bench <- mse_estimated$tau_star_orig_bench
-        if (ncol(tau_b_bench) > 0L) {
-          EBb <- .megb_error_interval(tau_b_bench - truth_bench, alpha)
-          var_bench_vec <- EBb$var
+    ind$Domain <- as.character(ind$Domain)
+    ut <- uncert_tab(ind, mse_estimated$tau_b_orig, mse_estimated$tau_star_orig_unb)
+    var_df <- ut$var; ci_df <- ut$ci
 
-          ind_bench$Domain <- as.character(ind_bench$Domain)
-          idx_b <- match(ind_bench$Domain, boot_domains)
-
-          var_bench_df <- data.frame(Domain = ind_bench$Domain,
-                                     Mean   = var_bench_vec[idx_b],
-                                     stringsAsFactors = FALSE)
-          ci_bench_df <- data.frame(
-            Domain = ind_bench$Domain,
-            Lower  = ind_bench$Mean - EBb$q_hi[idx_b],
-            Upper  = ind_bench$Mean - EBb$q_lo[idx_b],
-            stringsAsFactors = FALSE
-          )
-          if (use_logit) {
-            LC <- logit_ci(ind_bench$Mean, tau_b_bench, truth_bench, idx_b)
-            ci_bench_df$Lower <- LC$Lower; ci_bench_df$Upper <- LC$Upper
-          }
-          ci_bench_df <- clamp_ci(ci_bench_df)
-        }
-      }
-
-    } else {  # mse_type == "mse"
-
-      # ── 7a-mse. Unbenchmarked prediction MSE (delta-method back-map) ──
-      mse_raw              <- mse_estimated$MSE_estimates
-      colnames(mse_raw)[1] <- "Domain"
-      mse_raw$Domain       <- as.character(mse_raw$Domain)
-      colnames(mse_raw)[2] <- "MSE_t"
-
-      mean_t        <- as.data.frame(megb_fit$Indicators)
-      colnames(mean_t)[colnames(mean_t) == "dom_name"] <- "Domain"
-      colnames(mean_t)[colnames(mean_t) == "Mean"]     <- "Mean_t"
-      mean_t$Domain <- as.character(mean_t$Domain)
-
-      ind$Domain <- as.character(ind$Domain)
-      merged     <- merge(ind,    mse_raw, by = "Domain")
-      merged     <- merge(merged, mean_t,  by = "Domain")
-
-      delta_factor <- switch(transformation,
-        "no"        = rep(1, nrow(merged)),
-        "log"       = exp(merged$Mean_t)^2,
-        "log.shift" = exp(merged$Mean_t)^2,
-        "arcsin"    = sin(2 * merged$Mean_t)^2,
-        "logistic"  = { p <- back_transform_outcome(merged$Mean_t); (p * (1 - p))^2 },
-        "poisson"   = exp(merged$Mean_t)^2
-      )
-      merged$MSE_orig <- merged$MSE_t * delta_factor
-
-      var_df <- data.frame(Domain = merged$Domain, Mean = merged$MSE_orig,
-                           stringsAsFactors = FALSE)
-      ci_df <- data.frame(
-        Domain = merged$Domain,
-        Lower  = merged$Mean - z_val * sqrt(pmax(merged$MSE_orig, 0)),
-        Upper  = merged$Mean + z_val * sqrt(pmax(merged$MSE_orig, 0)),
-        stringsAsFactors = FALSE
-      )
-      ci_df <- clamp_ci(ci_df)
-      ind   <- data.frame(Domain = merged$Domain, Mean = merged$Mean,
-                          stringsAsFactors = FALSE)
-
-      # ── 7b-mse. Benchmarked prediction MSE (already in original space) ──
-      if (!is.null(benchmark) && !is.null(mse_estimated$MSE_bench_estimates)) {
-        mse_bench_raw              <- mse_estimated$MSE_bench_estimates
-        colnames(mse_bench_raw)[1] <- "Domain"
-        mse_bench_raw$Domain       <- as.character(mse_bench_raw$Domain)
-        colnames(mse_bench_raw)[2] <- "MSE_bench"
-
-        ind_bench$Domain <- as.character(ind_bench$Domain)
-        merged_b         <- merge(ind_bench, mse_bench_raw, by = "Domain")
-
-        var_bench_df <- data.frame(Domain = merged_b$Domain, Mean = merged_b$MSE_bench,
-                                   stringsAsFactors = FALSE)
-        ci_bench_df <- data.frame(
-          Domain = merged_b$Domain,
-          Lower  = merged_b$Mean - z_val * sqrt(pmax(merged_b$MSE_bench, 0)),
-          Upper  = merged_b$Mean + z_val * sqrt(pmax(merged_b$MSE_bench, 0)),
-          stringsAsFactors = FALSE
-        )
-        ci_bench_df <- clamp_ci(ci_bench_df)
-        ind_bench   <- data.frame(Domain = merged_b$Domain, Mean = merged_b$Mean,
-                                  stringsAsFactors = FALSE)
-      }
+    if (!is.null(benchmark) && !is.null(mse_estimated$tau_b_bench) &&
+        !is.null(mse_estimated$tau_star_orig_bench) && ncol(mse_estimated$tau_b_bench) > 0L) {
+      ind_bench$Domain <- as.character(ind_bench$Domain)
+      ub <- uncert_tab(ind_bench, mse_estimated$tau_b_bench, mse_estimated$tau_star_orig_bench)
+      var_bench_df <- ub$var; ci_bench_df <- ub$ci
     }
   }
 
   # Bootstrap bias of each area, the mean over the replicates of the estimate minus its bootstrap truth, on the
-  # reporting scale, with its Monte Carlo standard error. mse_type = "var" leaves it out of the variance and the
-  # interval (the errors are centred), mse_type = "mse" includes its square. Returned in either case.
+  # reporting scale, with its Monte Carlo standard error. mse_type = "mse" includes its square, and mse_type =
+  # "var" leaves it out (the errors are centred), as does the basic interval. Returned in either case.
   boot_bias <- NULL
   if (mse && !is.null(mse_estimated) && !is.null(mse_estimated$tau_b_orig) &&
       !is.null(mse_estimated$tau_star_orig_unb)) {
@@ -1672,7 +1609,10 @@ megb <- function(fixed,
   if (identical(transformation, "arcsin") && arcsin_backtransform == "plain") result$arcsin_backtransform <- "plain"
   result$errors <- attr(point_bt, "errors")
   result$clip    <- clip_bounds
-  if (isTRUE(mse)) { result$boot_truth <- boot_truth; result$uncertainty <- uncertainty }
+  if (isTRUE(mse)) {
+    result$boot_truth <- boot_truth; result$uncertainty <- uncertainty
+    result$mse_type <- mse_type; result$ci_type <- ci_type
+  }
   result$n_clipped <- clipped
   if (!is.null(bench_star)) {
     result$bench_target <- "truth"
