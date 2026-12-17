@@ -54,8 +54,8 @@ test_that("the interval subtracts the error quantiles (skewed errors)", {
   expect_true(all(ci$Mean - ci$Lower > ci$Upper - ci$Mean))
   ## and the variance is the centred errors' variance
   expect_equal(merge(f$var, f$ind, by = "Domain")$Mean.x, apply(Ec, 1, stats::var)[o], tolerance = 1e-12)
-  ## mse_type = "mse": the MSE is the mean squared error, bias included, and the interval is +/- z sqrt(MSE)
-  fm <- .ie_fit(M, B = 40, mse_type = "mse"); Em <- rec$E
+  ## the default mse_type = "mse": the MSE is the mean squared error, bias included, and the interval is +/- z sqrt(MSE)
+  fm <- .ie_fit(M, B = 40); Em <- rec$E
   cm <- merge(merge(fm$CI, fm$ind, by = "Domain"), fm$var, by = "Domain", suffixes = c("", ".mse"))
   expect_equal(cm$Mean.mse, rowMeans(Em^2)[o], tolerance = 1e-12)
   expect_equal(cm$Upper, cm$Mean + stats::qnorm(0.975) * sqrt(cm$Mean.mse), tolerance = 1e-12)

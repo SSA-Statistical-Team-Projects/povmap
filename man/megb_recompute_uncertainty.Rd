@@ -31,9 +31,10 @@ the fit with \code{var}, \code{CI}, \code{var_bench} and \code{CI_bench} replace
 }
 \description{
 Turns the bootstrap output stored in a \code{megb()} fit into another uncertainty measure or interval, without
-refitting the model or rerunning the bootstrap. Its main use is to turn a fit made with the default, the variance
-of the bootstrap errors with the basic bootstrap interval, into the bootstrap MSE with the interval
-\eqn{\hat\theta \pm z\sqrt{MSE}}, or the reverse.
+refitting the model or rerunning the bootstrap. Its main use is to move a fit made before 17 Dec 2026, when the
+default was the variance of the bootstrap errors with the basic bootstrap interval, to the current default, the
+bootstrap MSE with the interval \eqn{\hat\theta \pm z\sqrt{MSE}} (\code{mse_type = "mse"}). It also gives the
+reverse.
 }
 \details{
 The fit stores, for each area, the variance of the replicates' errors (\code{var}) and their mean, the bootstrap

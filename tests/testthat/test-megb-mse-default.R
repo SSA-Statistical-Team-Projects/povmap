@@ -1,6 +1,6 @@
-# Uncertainty of megb() (17 Dec 2026): the default is the variance of the bootstrap errors with the basic bootstrap
-# interval. mse_type = "mse" gives the bootstrap MSE, mean over replicates of (estimate - truth)^2, with the interval
-# estimate +/- z sqrt(MSE) by default. ci_type = "normal" with the variance is an option.
+# Uncertainty of megb() (17 Dec 2026): the default is the bootstrap MSE, mean over replicates of (estimate - truth)^2,
+# with the interval estimate +/- z sqrt(MSE). mse_type = "var" gives the variance of the bootstrap errors with the
+# basic bootstrap interval, the earlier default. ci_type = "normal" with the variance is an option.
 # megb_recompute_uncertainty() turns a saved fit into the other measure without refitting.
 
 testthat::skip_on_cran()
@@ -26,11 +26,11 @@ testthat::skip_if_not_installed("fastmegb")
   mse = TRUE, seed = 5, cv_nfold = 5, tune = FALSE, B = 12, ea_noise_var = "s2", ea_id = "ea",
   gradient_params = list(eta = 0.3, max_depth = 2, subsample = 1, nrounds = 40), ...)))
 
-test_that("the default is the variance with the basic interval; MSE pairs with the normal interval", {
+test_that("the default is the MSE with the normal interval; the variance pairs with the basic interval", {
   M <- .md_data()
-  fv <- .md_fit(M)
-  fm <- .md_fit(M, mse_type = "mse")
-  fvn <- .md_fit(M, ci_type = "normal")
+  fv <- .md_fit(M, mse_type = "var")
+  fm <- .md_fit(M)
+  fvn <- .md_fit(M, mse_type = "var", ci_type = "normal")
   expect_identical(fv$mse_type, "var"); expect_identical(fv$ci_type, "basic")
   expect_identical(fm$mse_type, "mse"); expect_identical(fm$ci_type, "normal")
   # same point estimates and bootstrap, only the summary differs
@@ -45,7 +45,7 @@ test_that("the default is the variance with the basic interval; MSE pairs with t
   expect_equal(fm$CI$Lower, fm$ind$Mean - z * sqrt(fm$var$Mean))
   expect_equal(fvn$CI$Upper, fvn$ind$Mean + z * sqrt(fvn$var$Mean))
   # the basic interval does not depend on the measure
-  fmb <- .md_fit(M, mse_type = "mse", ci_type = "basic"); expect_identical(fmb$CI, fv$CI); expect_identical(fmb$var, fm$var)
+  fmb <- .md_fit(M, ci_type = "basic"); expect_identical(fmb$CI, fv$CI); expect_identical(fmb$var, fm$var)
   expect_error(.md_fit(M, ci_type = "percentile"), "ci_type")
 })
 
@@ -53,13 +53,13 @@ test_that("megb_recompute_uncertainty reproduces a fresh run, both ways, raw and
   M <- .md_data()
   bse <- c(A = 0.01, B = 0.01)
   fb <- function(...) .md_fit(M, benchmark = "Mean", benchmark_level = "st", benchmark_target_se = bse, ...)
-  fv <- fb(); fm <- fb(mse_type = "mse"); fvn <- fb(ci_type = "normal")
+  fv <- fb(mse_type = "var"); fm <- fb(); fvn <- fb(mse_type = "var", ci_type = "normal")
   expect_false(is.null(fm$var$Var_bench))
   same <- function(r, f) {
     expect_equal(r$var, f$var, tolerance = 1e-10); expect_equal(r$CI, f$CI, tolerance = 1e-10)
     expect_equal(r$var_bench, f$var_bench, tolerance = 1e-10); expect_equal(r$CI_bench, f$CI_bench, tolerance = 1e-10)
   }
-  r <- povmap::megb_recompute_uncertainty(fv, mse_type = "mse")   # default fit -> MSE with the normal interval
+  r <- povmap::megb_recompute_uncertainty(fv, mse_type = "mse")   # earlier default fit -> the current default
   same(r, fm); expect_identical(r$ind, fv$ind); expect_true(r$recomputed); expect_identical(r$ci_type, "normal")
   same(povmap::megb_recompute_uncertainty(fv, ci_type = "normal"), fvn)
   same(povmap::megb_recompute_uncertainty(fm, mse_type = "var"), fvn)   # an MSE fit has no basic interval

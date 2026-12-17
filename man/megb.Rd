@@ -13,7 +13,7 @@ megb(
   domains,
   transformation = "no",
   mse = TRUE,
-  mse_type = c("var", "mse"),
+  mse_type = c("mse", "var"),
   ci_type = NULL,
   bootstrap_refit = c("leaves_only", "full", "lmm_only"),
   bench_target = c("truth", "fixed"),
@@ -105,24 +105,25 @@ comparing specifications with and without the area-level covariates
 and by leave-areas-out cross-validation, rather than by truncating
 the EM loop.}
 
-\item{mse_type}{one of \code{"var"} (default) or \code{"mse"}. Both start from the
+\item{mse_type}{one of \code{"mse"} (default) or \code{"var"}. Both start from the
 bootstrap errors, each replicate's area estimate minus its bootstrap truth, on the reporting
-scale. With \code{boot_truth = "ea"} the truth includes the J3 EA term. \code{"var"} reports
-the variance of the errors. It excludes the bootstrap bias, which \code{boot_bias} reports
-separately. \code{"mse"} reports the bootstrap MSE, the mean over the replicates of the
-squared error, which includes the bootstrap bias. Benchmarked values use the benchmarked
-replicates against the same truth. Until 17 Dec 2026 \code{"mse"} was computed on the model
-scale and mapped back by the delta method for transformed outcomes. It is now computed on the
-reporting scale for every transformation. With \code{uncertainty = "simulation"} the default
-is \code{"mse"}. \code{\link{megb_recompute_uncertainty}} turns a saved fit from one measure
-into the other, or into the normal interval, without refitting.}
+scale. With \code{boot_truth = "ea"} the truth includes the J3 EA term. \code{"mse"} reports
+the bootstrap MSE, the mean over the replicates of the squared error, which includes the
+bootstrap bias. \code{"var"} reports the variance of the errors. It excludes the bootstrap
+bias, which \code{boot_bias} reports separately. Benchmarked values use the benchmarked
+replicates against the same truth. The default was \code{"var"} until 17 Dec 2026. Until
+then \code{"mse"} was computed on the model scale and mapped back by the delta method for
+transformed outcomes. It is now computed on the reporting scale for every transformation.
+\code{\link{megb_recompute_uncertainty}} turns a saved fit from one measure into the other
+without refitting.}
 
 \item{ci_type}{the interval. With the bootstrap, \code{"basic"} or \code{"normal"}.
 \code{"basic"} is the basic bootstrap interval, the estimate minus the upper and lower
 quantiles of the centred errors, so it excludes the bootstrap bias. \code{"normal"} is the
 estimate plus or minus \eqn{z} times the root of the value set by \code{mse_type}.
-\code{NULL} (default) pairs the interval with the measure, \code{"basic"} with
-\code{mse_type = "var"} and \code{"normal"} with \code{"mse"}. With
+\code{NULL} (default) pairs the interval with the measure, \code{"normal"} with
+\code{mse_type = "mse"} (the default from 17 Dec 2026) and \code{"basic"} with \code{"var"}
+(the default before). With
 \code{uncertainty = "simulation"}, \code{"percentile"} (default) or \code{"normal"}.}
 
 \item{ci_scale}{how the interval is formed with \code{transformation = "no"}, one of
@@ -486,7 +487,7 @@ It then estimates the variance components on a resample of whole sampled areas, 
 each sampled area's effect given the sample and each unsampled area's from
 \eqn{N(0, \sigma_u^2)}, and, with \code{boot_truth = "ea"}, draws an error for every census
 EA as the J3 bootstrap does (a sampled EA given its own residual). With \code{mse_type = "mse"}
-(the default here) \code{var} is the MSE, the mean squared deviation of the draws from the point
+(default) \code{var} is the MSE, the mean squared deviation of the draws from the point
 estimate. With \code{"var"} it is the variance of the draws, which leaves out the shift of their
 mean from the point estimate. The interval is the draws' percentile interval
 (\code{ci_type = "percentile"}, default) or the normal interval (\code{"normal"}). Point
@@ -592,15 +593,15 @@ An object of class \code{c("megb", "xgb", "povmap")} with elements:
     \item{\code{ind}}{data frame of domain-level point estimates
       (\code{Domain}, \code{Mean}).}
     \item{\code{var}}{data frame of uncertainty estimates (\code{Domain},
-      \code{Mean}, and \code{Var_bench} with a benchmark). With \code{mse_type = "var"}
-      (default) the variance of the bootstrap errors, with \code{"mse"} the bootstrap
-      MSE. The element keeps its name for compatibility. \code{mse_type} in the
+      \code{Mean}, and \code{Var_bench} with a benchmark). With \code{mse_type = "mse"}
+      (default) the bootstrap MSE, with \code{"var"} the variance of the bootstrap
+      errors. The element keeps its name for compatibility. \code{mse_type} in the
       result says which it holds. \code{NULL} if \code{mse = FALSE}.}
     \item{\code{CI}}{data frame of confidence intervals (\code{Domain},
-      \code{Lower}, \code{Upper}). With \code{ci_type = "basic"} (default with
-      \code{mse_type = "var"}) the basic bootstrap interval, with \code{"normal"}
-      (default with \code{"mse"}) the estimate plus or minus \eqn{z} times the root of
-      \code{var}. \code{NULL} if \code{mse = FALSE}.}
+      \code{Lower}, \code{Upper}). With \code{ci_type = "normal"} (default with
+      \code{mse_type = "mse"}) the estimate plus or minus \eqn{z} times the root of
+      \code{var}, with \code{"basic"} (default with \code{"var"}) the basic bootstrap
+      interval. \code{NULL} if \code{mse = FALSE}.}
 \item{\code{mse_type}, \code{ci_type}}{the measure in \code{var} and the
       interval in \code{CI}, with \code{mse = TRUE}.}
     \item{\code{yhat}}{data frame of back-transformed sample-unit predictions
