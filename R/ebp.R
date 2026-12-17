@@ -234,10 +234,12 @@
 #' the number of components. Defaults to \code{FALSE}.
 #' @param uncertainty a character string, \code{"bootstrap"} or \code{"simulation"}.
 #' With \code{"bootstrap"} the MSE comes from the parametric bootstrap, which generates
-#' its populations under the error options set. With \code{"simulation"} it is the
+#' its populations under the error options set. With \code{"simulation"} the MSE is the
 #' variance of each indicator across the \code{L} Monte Carlo populations, and
-#' \code{B} is not used. Simulation variance measures parameter uncertainty only
-#' when the coefficients are drawn. Defaults to \code{"bootstrap"}.
+#' \code{B} is not used. It is returned in \code{MSE} like the bootstrap MSE. The point
+#' estimate is the mean of the same \code{L} values, so their variance around it is the
+#' model-based MSE of the point estimate, given the drawn parameters. It measures parameter
+#' uncertainty only when the coefficients are drawn. Defaults to \code{"bootstrap"}.
 #' @param data.table a logical indicating if the Monte-Carlo simulations should be conducted using
 #' vectorized \pkg{data.table} code instead of a loop. This is faster if there is sufficient memory.
 #' Defaults to FALSE.
@@ -662,18 +664,19 @@ ebp <- function(fixed,
 
   # MSE Estimation -------------------------------------------------------------
 
-  sim_var <- attr(point_estim$ind, "simulation_var")
-  attr(point_estim$ind, "simulation_var") <- NULL
+  sim_mse <- attr(point_estim$ind, "simulation_mse")
+  attr(point_estim$ind, "simulation_mse") <- NULL
 
   if (MSE == TRUE) {
 
-    # uncertainty = "simulation": the variance across the L Monte Carlo populations (point_estimation.R).
+    # uncertainty = "simulation": the MSE, the variance across the L Monte Carlo populations around their mean,
+    # which is the point estimate (point_estimation.R).
     # Otherwise the parametric bootstrap, which can be found in script mse_estimation.R.
     # ea_noise_var / ea_var: the EA term of the bootstrap (R/ebp_ea_term.R), set up once from the point fit.
     ## Under uncertainty = "simulation" point_estim() has already set it up.
     if (ea_on) framework$ea_term <- if (!is.null(point_estim$ea_term)) point_estim$ea_term else
       .ebp_ea_setup(framework, point_estim, ea_noise_var, ea_id, ea_var)
-    mse_estimates <- if (identical(ebp_opts$uncertainty, "simulation")) sim_var else parametric_bootstrap(
+    mse_estimates <- if (identical(ebp_opts$uncertainty, "simulation")) sim_mse else parametric_bootstrap(
       framework = framework,
       point_estim = point_estim,
       fixed = fixed,

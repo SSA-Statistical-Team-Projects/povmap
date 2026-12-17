@@ -1,3 +1,15 @@
+# povmap 1.0.8.9019 (development): megb() reports the bootstrap MSE by default
+
+* **Default change.** `megb()` now reports the bootstrap MSE by default (`mse_type = "mse"`) instead of the variance of the bootstrap errors (`"var"`). The error of a replicate is its area estimate minus its bootstrap truth, on the reporting scale. The MSE is the mean over the replicates of the squared error. With `boot_truth = "ea"` the truth includes the J3 EA term. The MSE includes the bootstrap bias, which the variance leaves out. `var` and `Var_bench` of existing calls therefore change, and are never smaller than before up to a factor of (B - 1) / B. Point estimates do not change.
+* **Default change.** The default interval is now the estimate plus or minus z times the root of the reported value (`ci_type = "normal"`). The basic bootstrap interval, the earlier default, is kept as `ci_type = "basic"`. It uses the quantiles of the centred errors, so it leaves out the bootstrap bias. `mse_type = "var", ci_type = "basic"` gives the earlier default output exactly.
+* The reason is the SAE paper's final table. There the J3 MSE intervals covered about 94 to 96 percent in every country and year, against about 92 to 96 percent for the variance.
+* `mse_type = "mse"` is now computed on the reporting scale for every transformation. It used to be computed on the model scale and mapped back by the delta method for transformed outcomes, and that path also reordered the areas. For `transformation = "no"` without `clip` the values are as before.
+* With `uncertainty = "simulation"` the MSE was already the default measure. `mse_type = "var"` now gives the variance of the draws, and `ci_type = "normal"` the normal interval. The percentile interval stays the default there.
+* `ci_scale = "logit"` now needs `ci_type = "basic"` (or `"percentile"` with the simulation), since it is a quantile interval.
+* The result records the measure and the interval in `mse_type` and `ci_type`.
+* New function `megb_recompute_uncertainty()`. It turns a saved fit into the other measure or into the normal interval without refitting. It uses `var` and `boot_bias`, since MSE = (n - 1) / n x variance + bias^2 over the n replicates of each area. The result equals a fresh run up to rounding. It needs a fit from 9 Dec 2026 or later, when `boot_bias` was added. Simulation fits are recomputed from their stored draws.
+* `ebp(uncertainty = "simulation")` is now documented as an MSE, as it is stored in `MSE`. The point estimate is the mean of the L Monte Carlo values, so their variance around it is the model-based MSE. The computation is unchanged.
+
 # povmap 1.0.8.9013 (development): simulation-based uncertainty for megb() (opt-in)
 
 * New arguments `uncertainty` and `psu` of `megb()`. `uncertainty = "bootstrap"` (the default) is unchanged. `uncertainty = "simulation"` draws the area means themselves, given the sample, with the parameters drawn too, and reports how far the draws spread around the point estimate. Point estimates are unchanged.
