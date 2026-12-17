@@ -99,17 +99,25 @@ test_that("xgb(bootstrap_method = \"mdn\") uses the paper's pools and intervals"
   ew <- mdn_fit(d, bootstrap_method = "mdn")
   pw <- tapply(d$smp$wt, d$smp$dom, sum)
   expect_equal(ew$mdn_pools$area$prob, as.numeric(pw[ew$mdn_pools$area$domain] / sum(pw)))
-  ## area_draw_weights: one value per domain sets the area draw probabilities; sub-area probabilities unchanged
-  aw <- setNames(seq_along(unique(d$smp$dom)), unique(d$smp$dom))
-  d$smp$adw <- as.numeric(aw[as.character(d$smp$dom)])
-  ea <- mdn_fit(d, bootstrap_method = "mdn", draw_weights = "dw", area_draw_weights = "adw")
-  expect_equal(ea$mdn_pools$area$prob, as.numeric(aw[ea$mdn_pools$area$domain] / sum(aw)))
-  expect_equal(ea$mdn_pools$sub$prob, e$mdn_pools$sub$prob)
-  expect_equal(sum(ea$mdn_pools$area$resid * ea$mdn_pools$area$prob), 0, tolerance = 1e-12)
-  expect_false(identical(ea$CI, e$CI))
-  d$smp$adw[1] <- d$smp$adw[1] + 1
-  expect_error(mdn_fit(d, bootstrap_method = "mdn", area_draw_weights = "adw"), "same in every row")
-  expect_error(mdn_fit(d, area_draw_weights = "adw"), "only with bootstrap_method")
+  ## area_draw_weight: "population" (the default) is the summed EA draw weight w_j h_j, i.e. the estimated population;
+  ## "mdn_legacy" is (sum of design weights w_j) x (sum of sampled households h_j); sub-area draws are unchanged
+  set.seed(5); d$smp$hh <- sample(3:12, nrow(d$smp), replace = TRUE); d$smp$dw <- d$smp$wt * d$smp$hh
+  ep <- mdn_fit(d, bootstrap_method = "mdn", draw_weights = "dw")
+  expect_identical(mdn_fit(d, bootstrap_method = "mdn", draw_weights = "dw", area_draw_weight = "population")$CI, ep$CI)
+  pop_a <- tapply(d$smp$wt * d$smp$hh, d$smp$dom, sum)
+  expect_equal(ep$mdn_pools$area$prob, as.numeric(pop_a[ep$mdn_pools$area$domain] / sum(pop_a)))
+  el <- mdn_fit(d, bootstrap_method = "mdn", draw_weights = "dw", area_draw_weight = "mdn_legacy", draw_households = "hh")
+  leg_a <- tapply(d$smp$wt, d$smp$dom, sum) * tapply(d$smp$hh, d$smp$dom, sum)
+  expect_equal(el$mdn_pools$area$prob, as.numeric(leg_a[el$mdn_pools$area$domain] / sum(leg_a)))
+  expect_equal(el$mdn_pools$sub$prob, ep$mdn_pools$sub$prob)
+  expect_equal(sum(el$mdn_pools$area$resid * el$mdn_pools$area$prob), 0, tolerance = 1e-12)
+  expect_false(isTRUE(all.equal(el$CI, ep$CI)))
+  ## no effect under weightedBS = FALSE
+  expect_identical(mdn_fit(d, bootstrap_method = "mdn", weightedBS = FALSE, area_draw_weight = "mdn_legacy",
+                           draw_households = "hh")$CI, eq$CI)
+  expect_error(mdn_fit(d, area_draw_weight = "mdn_legacy", draw_households = "hh"), "only with bootstrap_method")
+  expect_error(mdn_fit(d, bootstrap_method = "mdn", area_draw_weight = "mdn_legacy"), "needs draw_households")
+  expect_error(mdn_fit(d, bootstrap_method = "mdn", draw_households = "hh"), "only with area_draw_weight")
   ## transformation "no"
   e_no <- mdn_fit(d, bootstrap_method = "mdn", transformation = "no")
   expect_true(all(e_no$CI$Lower <= e_no$CI$Upper))

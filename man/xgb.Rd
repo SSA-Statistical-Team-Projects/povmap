@@ -72,7 +72,8 @@ xgb(
   extra_trees = TRUE,
   bootstrap_method = c("povmap", "mdn"),
   draw_weights = NULL,
-  area_draw_weights = NULL,
+  area_draw_weight = c("population", "mdn_legacy"),
+  draw_households = NULL,
   ...
 )
 }
@@ -565,11 +566,21 @@ domains. \code{"povmap"} with \code{area_pool = "in_sample"} covered 63 and 48 p
 values set the draw probabilities of the residual pools. The paper uses the design weight times the
 number of sampled households in the sample row. \code{NULL} (the default) uses \code{smp_weights}.}
 
-\item{area_draw_weights}{with \code{bootstrap_method = "mdn"}, the name of a column of \code{smp_data}
-that holds one draw weight per domain, the same in every row of the domain. The area residuals are
-then drawn with probability proportional to it, in place of the summed \code{draw_weights}. The
-paper uses a separate area weight times the number of households. \code{NULL} (the default) sums
-\code{draw_weights} over the domain's rows. It is ignored when \code{weightedBS = FALSE}.}
+\item{area_draw_weight}{how the area residuals are weighted when they are drawn with sampling weights
+(\code{weightedBS = TRUE}). It has no effect under \code{weightedBS = FALSE}. Write \eqn{w_j} for the
+per-household design weight of sampled EA \eqn{j} in area \eqn{a} and \eqn{h_j} for its sampled
+households, so that the row's draw weight is \eqn{w_j h_j}, the EA's estimated population.
+\code{"population"} (the default, and what earlier versions did) draws area \eqn{a} with probability
+proportional to \eqn{\sum_{j \in a} w_j h_j}, its estimated population. This is the recommended choice.
+\code{"mdn_legacy"} draws it with probability proportional to
+\eqn{(\sum_{j \in a} w_j)(\sum_{j \in a} h_j)}, which counts area size twice. It exists only to
+reproduce the intervals of Merfeld, Dang and Newhouse (2025) and is not recommended. It needs
+\code{bootstrap_method = "mdn"} and \code{draw_households}. Sub-area residuals are always drawn in
+proportion to \eqn{w_j h_j}.}
+
+\item{draw_households}{with \code{area_draw_weight = "mdn_legacy"}, the name of a column of
+\code{smp_data} with the number of sampled households \eqn{h_j} in the row's EA. The design weight
+\eqn{w_j} is taken as the row's \code{draw_weights} divided by \eqn{h_j}.}
 
 \item{...}{additional parameters to be passed to \code{xgboost}.}
 

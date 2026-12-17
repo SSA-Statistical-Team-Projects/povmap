@@ -1,6 +1,10 @@
-# povmap 1.0.8.9016 (development): area draw weights for xgb(bootstrap_method = "mdn")
+# povmap 1.0.8.9017 (development): labeled area draw weights for xgb()
 
-* New argument `area_draw_weights` of `xgb()`, used only with `bootstrap_method = "mdn"`. It names a column of `smp_data` with one draw weight per domain, the same in every row of the domain. Area residuals are then drawn in proportion to it, in place of the summed `draw_weights`. The paper script draws area residuals with a separate area weight times households. REStat Code found that summing EA draw weights instead widened the area pool's spread in Burkina Faso from .187 to .250. `NULL` (the default) keeps the 1.0.8.9015 behaviour exactly.
+* New argument `area_draw_weight` of `xgb()`, with `draw_households`. It sets how area residuals are weighted when drawn with sampling weights (`weightedBS = TRUE`) and has no effect under `weightedBS = FALSE`. Write w_j for the per-household design weight of sampled EA j and h_j for its sampled households.
+* `"population"` (the default) draws an area in proportion to the sum over its EAs of w_j h_j, its estimated population. This is what `xgb()` has always done when the row weights are w_j h_j, so default results are unchanged. Checked identical to dev d6f4fbd on 11 calls.
+* `"mdn_legacy"` draws an area in proportion to (sum of w_j) times (sum of h_j). This counts area size twice. It exists only to reproduce Merfeld, Dang and Newhouse (2025) and is not recommended. It needs `bootstrap_method = "mdn"` and `draw_households`, and w_j is taken as the row's `draw_weights` divided by h_j.
+* Sub-area residuals are still drawn in proportion to w_j h_j.
+* The `area_draw_weights` column argument of the unreleased 1.0.8.9016 is replaced by this argument.
 
 # povmap 1.0.8.9015 (development): xgb() can reproduce the paper's bootstrap intervals (opt-in)
 

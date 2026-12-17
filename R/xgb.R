@@ -638,11 +638,20 @@ ht_var_weighted_mean <- function(y, w, g) {
 #' @param draw_weights with \code{bootstrap_method = "mdn"}, the name of a column of \code{smp_data} whose
 #'   values set the draw probabilities of the residual pools. The paper uses the design weight times the
 #'   number of sampled households in the sample row. \code{NULL} (the default) uses \code{smp_weights}.
-#' @param area_draw_weights with \code{bootstrap_method = "mdn"}, the name of a column of \code{smp_data}
-#'   that holds one draw weight per domain, the same in every row of the domain. The area residuals are
-#'   then drawn with probability proportional to it, in place of the summed \code{draw_weights}. The
-#'   paper uses a separate area weight times the number of households. \code{NULL} (the default) sums
-#'   \code{draw_weights} over the domain's rows. It is ignored when \code{weightedBS = FALSE}.
+#' @param area_draw_weight how the area residuals are weighted when they are drawn with sampling weights
+#'   (\code{weightedBS = TRUE}). It has no effect under \code{weightedBS = FALSE}. Write \eqn{w_j} for the
+#'   per-household design weight of sampled EA \eqn{j} in area \eqn{a} and \eqn{h_j} for its sampled
+#'   households, so that the row's draw weight is \eqn{w_j h_j}, the EA's estimated population.
+#'   \code{"population"} (the default, and what earlier versions did) draws area \eqn{a} with probability
+#'   proportional to \eqn{\sum_{j \in a} w_j h_j}, its estimated population. This is the recommended choice.
+#'   \code{"mdn_legacy"} draws it with probability proportional to
+#'   \eqn{(\sum_{j \in a} w_j)(\sum_{j \in a} h_j)}, which counts area size twice. It exists only to
+#'   reproduce the intervals of Merfeld, Dang and Newhouse (2025) and is not recommended. It needs
+#'   \code{bootstrap_method = "mdn"} and \code{draw_households}. Sub-area residuals are always drawn in
+#'   proportion to \eqn{w_j h_j}.
+#' @param draw_households with \code{area_draw_weight = "mdn_legacy"}, the name of a column of
+#'   \code{smp_data} with the number of sampled households \eqn{h_j} in the row's EA. The design weight
+#'   \eqn{w_j} is taken as the row's \code{draw_weights} divided by \eqn{h_j}.
 #' @section Out-of-fold residual pools, usage:
 #' \preformatted{
 #' tune <- xgb_tune(fixed, smp_data, smp_weights = "wt", domains = "dom",
@@ -770,7 +779,8 @@ xgb <- function(fixed,
                 extra_trees = TRUE,
                 bootstrap_method = c("povmap", "mdn"),
                 draw_weights = NULL,
-                area_draw_weights = NULL,
+                area_draw_weight = c("population", "mdn_legacy"),
+                draw_households = NULL,
                 ...){
 
   #1. Initialize
@@ -797,11 +807,20 @@ xgb <- function(fixed,
     area_pool <- "in_sample"; sub_pool <- "in_sample"
     if (!is.null(draw_weights) && (!is.character(draw_weights) || length(draw_weights) != 1L || !draw_weights %in% names(smp_data)))
       stop("draw_weights must be the name of a column of smp_data.", call. = FALSE)
-    if (!is.null(area_draw_weights) && (!is.character(area_draw_weights) || length(area_draw_weights) != 1L ||
-                                        !area_draw_weights %in% names(smp_data)))
-      stop("area_draw_weights must be the name of a column of smp_data.", call. = FALSE)
-  } else if (!is.null(draw_weights) || !is.null(area_draw_weights)) {
-    stop("draw_weights and area_draw_weights are used only with bootstrap_method = \"mdn\".", call. = FALSE)
+    if (!is.null(draw_households) && (!is.character(draw_households) || length(draw_households) != 1L ||
+                                      !draw_households %in% names(smp_data)))
+      stop("draw_households must be the name of a column of smp_data.", call. = FALSE)
+  } else if (!is.null(draw_weights)) {
+    stop("draw_weights is used only with bootstrap_method = \"mdn\".", call. = FALSE)
+  }
+  area_draw_weight <- match.arg(area_draw_weight)
+  if (area_draw_weight == "mdn_legacy") {
+    if (bootstrap_method != "mdn")
+      stop("area_draw_weight = \"mdn_legacy\" is used only with bootstrap_method = \"mdn\".", call. = FALSE)
+    if (is.null(draw_households))
+      stop("area_draw_weight = \"mdn_legacy\" needs draw_households, the column of sampled households.", call. = FALSE)
+  } else if (!is.null(draw_households)) {
+    stop("draw_households is used only with area_draw_weight = \"mdn_legacy\".", call. = FALSE)
   }
   if (deflate_from == "residuals" && !is.null(area_sampling_var))
     stop("deflate_from = \"residuals\" computes the sampling variance from the residuals; leave area_sampling_var NULL.", call. = FALSE)
@@ -1638,13 +1657,13 @@ xgb <- function(fixed,
     if (anyNA(dw) || any(dw < 0) || sum(dw) <= 0)
       stop("draw_weights must be non-negative, without NA, with a positive sum.", call. = FALSE)
     adw <- NULL
-    if (!is.null(area_draw_weights)) {
-      adw <- as.numeric(fwk$smp_data[[area_draw_weights]])
-      if (anyNA(adw) || any(adw < 0) || sum(adw) <= 0)
-        stop("area_draw_weights must be non-negative, without NA, with a positive sum.", call. = FALSE)
-      rng <- tapply(adw, as.character(sub_domains_direct$domains), function(v) diff(range(v)))
-      if (any(rng > 1e-8 * max(abs(adw))))
-        stop("area_draw_weights must be the same in every row of a domain.", call. = FALSE)
+    if (area_draw_weight == "mdn_legacy") {
+      ## the paper's area weight: (sum of the area's EA design weights) x (the area's sampled households)
+      hh <- as.numeric(fwk$smp_data[[draw_households]])
+      if (anyNA(hh) || any(hh <= 0))
+        stop("draw_households must be positive, without NA.", call. = FALSE)
+      g <- as.character(sub_domains_direct$domains)
+      adw <- as.numeric(ave(dw / hh, g, FUN = sum) * ave(hh, g, FUN = sum))
     }
     mdn <- .xgb_mdn_bootstrap(
       pop = data.frame(sub = sp[[fwk$sub_domains]], domain = sp[[fwk$domains]], w = as.numeric(sp[[fwk$pop_weights]]),
