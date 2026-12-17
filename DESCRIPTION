@@ -1,6 +1,6 @@
 Package: povmap
 Title: Extension to the 'emdi' Package
-Version: 1.0.8.9014
+Version: 1.0.8.9015
 Date: 2026-10-20
 Authors@R: c(person("Ifeanyi", "Edochie", role="aut", email = "iedochie@worldbank.org"),
   person("David", "Newhouse", role=c("aut", "cre"), email = "dnewhouse@worldbank.org"), 

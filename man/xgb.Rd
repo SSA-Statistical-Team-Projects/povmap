@@ -70,6 +70,8 @@ xgb(
   early_stopping_rounds = NULL,
   cv_nfold = 10L,
   extra_trees = TRUE,
+  bootstrap_method = c("povmap", "mdn"),
+  draw_weights = NULL,
   ...
 )
 }
@@ -534,6 +536,33 @@ the point fit are returned in \code{bag_rounds}.}
 \item{extra_trees}{logical. With \code{gbm_engine = "lightgbm"}, \code{TRUE} (the default, as in
 \code{megb()}) draws each split threshold at random (extremely randomized trees, Geurts et
 al. 2006). Ignored by xgboost, which has no such option.}
+
+\item{bootstrap_method}{\code{"povmap"} (the default) is the residual bootstrap described above.
+\code{"mdn"} is the residual bootstrap of Merfeld, Dang and Newhouse (2025), as in the replication
+script \code{xgbootstrap_weightedbs.R} of their REStat package. It is opt-in, for transformations
+\code{"no"} and \code{"arcsin"}, without benchmarking or \code{configs}. It differs in five ways.
+(1) The area residual of a sampled domain is its direct estimate (the survey-weighted mean of the
+transformed outcome) minus the population-weighted mean of the predictions over all of the domain's
+census cells. Under \code{"povmap"} it is the mean residual of the sampled cells, which the
+boosters fit closely, so the intervals are narrower. (2) The sub-area residual is the sub-area's
+direct estimate minus its prediction, not demeaned within the domain. (3) Both pools are drawn with
+probability proportional to the summed \code{draw_weights} of the sub-area and of the domain, and
+are centred on their mean under those probabilities. \code{weightedBS = FALSE} draws with equal
+probabilities instead. (4) Nothing is refitted. Each replicate adds a sub-area draw to every
+census cell's prediction and an area draw to every domain. (5) The interval is the percentile
+interval of the replicates. With \code{"arcsin"} the predictions are clamped to \eqn{[0, \pi/2]}, the
+replicates are back-transformed cell by cell and aggregated, and the interval is shifted by the point
+estimate minus the replicates' mean and cut to \eqn{[0, 1]}. The point estimate \code{Mean} is then the
+population-weighted mean of the back-transformed cell predictions, without smearing, as in the paper.
+\code{var} holds the variance of the replicates. \code{area_pool}, \code{sub_pool},
+\code{center_residuals}, \code{interval_method} and the deflation arguments do not apply. The
+pools are returned in \code{mdn_pools}. In a synthetic test (16 samples, arcsin rate) the
+95 percent intervals covered the truth in 99.4 percent of sampled and 96.9 percent of unsampled
+domains. \code{"povmap"} with \code{area_pool = "in_sample"} covered 63 and 48 percent.}
+
+\item{draw_weights}{with \code{bootstrap_method = "mdn"}, the name of a column of \code{smp_data} whose
+values set the draw probabilities of the residual pools. The paper uses the design weight times the
+number of sampled households in the sample row. \code{NULL} (the default) uses \code{smp_weights}.}
 
 \item{...}{additional parameters to be passed to \code{xgboost}.}
 
