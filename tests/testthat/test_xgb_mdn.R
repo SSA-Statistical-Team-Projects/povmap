@@ -99,6 +99,17 @@ test_that("xgb(bootstrap_method = \"mdn\") uses the paper's pools and intervals"
   ew <- mdn_fit(d, bootstrap_method = "mdn")
   pw <- tapply(d$smp$wt, d$smp$dom, sum)
   expect_equal(ew$mdn_pools$area$prob, as.numeric(pw[ew$mdn_pools$area$domain] / sum(pw)))
+  ## area_draw_weights: one value per domain sets the area draw probabilities; sub-area probabilities unchanged
+  aw <- setNames(seq_along(unique(d$smp$dom)), unique(d$smp$dom))
+  d$smp$adw <- as.numeric(aw[as.character(d$smp$dom)])
+  ea <- mdn_fit(d, bootstrap_method = "mdn", draw_weights = "dw", area_draw_weights = "adw")
+  expect_equal(ea$mdn_pools$area$prob, as.numeric(aw[ea$mdn_pools$area$domain] / sum(aw)))
+  expect_equal(ea$mdn_pools$sub$prob, e$mdn_pools$sub$prob)
+  expect_equal(sum(ea$mdn_pools$area$resid * ea$mdn_pools$area$prob), 0, tolerance = 1e-12)
+  expect_false(identical(ea$CI, e$CI))
+  d$smp$adw[1] <- d$smp$adw[1] + 1
+  expect_error(mdn_fit(d, bootstrap_method = "mdn", area_draw_weights = "adw"), "same in every row")
+  expect_error(mdn_fit(d, area_draw_weights = "adw"), "only with bootstrap_method")
   ## transformation "no"
   e_no <- mdn_fit(d, bootstrap_method = "mdn", transformation = "no")
   expect_true(all(e_no$CI$Lower <= e_no$CI$Upper))

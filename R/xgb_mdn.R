@@ -29,7 +29,8 @@
 }
 
 # pop: one row per census cell with the cell's sub-area, domain, population weight and prediction hat_t (model scale).
-# smp: one row per sample row with sub-area, domain, transformed outcome y_t, survey weight w and draw weight dw.
+# smp: one row per sample row with sub-area, domain, transformed outcome y_t, survey weight w and draw weight dw,
+#   and optionally adw, the domain's own area draw weight (constant within domain), used in place of summed dw.
 # Returns the domain table (Domain, Mean, Mean_agg, Var, Lower, Upper) in the order of `domains_out`, and the replicates.
 .xgb_mdn_bootstrap <- function(pop, smp, transformation, B, conf_level, weighted_draws, domains_out) {
   clamp <- function(z) if (transformation == "arcsin") pmin(pmax(z, 0), asin(1)) else z
@@ -58,7 +59,8 @@
   ## draw probabilities: summed draw weights of the sub-area and of the domain, or equal
   if (weighted_draws) {
     p_sub <- as.numeric(rowsum(smp$dw, sub_chr, reorder = FALSE)[names(sub_direct), 1])
-    p_area <- as.numeric(rowsum(smp$dw, as.character(smp$domain), reorder = FALSE)[names(area_direct), 1])
+    p_area <- if (is.null(smp$adw)) as.numeric(rowsum(smp$dw, as.character(smp$domain), reorder = FALSE)[names(area_direct), 1])
+              else as.numeric(smp$adw[match(names(area_direct), as.character(smp$domain))])
   } else {
     p_sub <- rep(1, length(r_sub)); p_area <- rep(1, length(r_area))
   }

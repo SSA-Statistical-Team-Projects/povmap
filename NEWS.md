@@ -1,3 +1,7 @@
+# povmap 1.0.8.9016 (development): area draw weights for xgb(bootstrap_method = "mdn")
+
+* New argument `area_draw_weights` of `xgb()`, used only with `bootstrap_method = "mdn"`. It names a column of `smp_data` with one draw weight per domain, the same in every row of the domain. Area residuals are then drawn in proportion to it, in place of the summed `draw_weights`. The paper script draws area residuals with a separate area weight times households. REStat Code found that summing EA draw weights instead widened the area pool's spread in Burkina Faso from .187 to .250. `NULL` (the default) keeps the 1.0.8.9015 behaviour exactly.
+
 # povmap 1.0.8.9015 (development): xgb() can reproduce the paper's bootstrap intervals (opt-in)
 
 * New option `bootstrap_method = "mdn"` of `xgb()`, with `draw_weights`. It is the residual bootstrap of Merfeld, Dang and Newhouse (2025), as in the replication script `xgbootstrap_weightedbs.R` of their REStat package. The default `"povmap"` is unchanged. With it and `n_bag = 1`, calls give the results of 1.0.8.9013 exactly, checked on 11 calls against dev d6f4fbd.

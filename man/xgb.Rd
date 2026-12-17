@@ -72,6 +72,7 @@ xgb(
   extra_trees = TRUE,
   bootstrap_method = c("povmap", "mdn"),
   draw_weights = NULL,
+  area_draw_weights = NULL,
   ...
 )
 }
@@ -563,6 +564,12 @@ domains. \code{"povmap"} with \code{area_pool = "in_sample"} covered 63 and 48 p
 \item{draw_weights}{with \code{bootstrap_method = "mdn"}, the name of a column of \code{smp_data} whose
 values set the draw probabilities of the residual pools. The paper uses the design weight times the
 number of sampled households in the sample row. \code{NULL} (the default) uses \code{smp_weights}.}
+
+\item{area_draw_weights}{with \code{bootstrap_method = "mdn"}, the name of a column of \code{smp_data}
+that holds one draw weight per domain, the same in every row of the domain. The area residuals are
+then drawn with probability proportional to it, in place of the summed \code{draw_weights}. The
+paper uses a separate area weight times the number of households. \code{NULL} (the default) sums
+\code{draw_weights} over the domain's rows. It is ignored when \code{weightedBS = FALSE}.}
 
 \item{...}{additional parameters to be passed to \code{xgboost}.}
 

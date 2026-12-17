@@ -638,6 +638,11 @@ ht_var_weighted_mean <- function(y, w, g) {
 #' @param draw_weights with \code{bootstrap_method = "mdn"}, the name of a column of \code{smp_data} whose
 #'   values set the draw probabilities of the residual pools. The paper uses the design weight times the
 #'   number of sampled households in the sample row. \code{NULL} (the default) uses \code{smp_weights}.
+#' @param area_draw_weights with \code{bootstrap_method = "mdn"}, the name of a column of \code{smp_data}
+#'   that holds one draw weight per domain, the same in every row of the domain. The area residuals are
+#'   then drawn with probability proportional to it, in place of the summed \code{draw_weights}. The
+#'   paper uses a separate area weight times the number of households. \code{NULL} (the default) sums
+#'   \code{draw_weights} over the domain's rows. It is ignored when \code{weightedBS = FALSE}.
 #' @section Out-of-fold residual pools, usage:
 #' \preformatted{
 #' tune <- xgb_tune(fixed, smp_data, smp_weights = "wt", domains = "dom",
@@ -765,6 +770,7 @@ xgb <- function(fixed,
                 extra_trees = TRUE,
                 bootstrap_method = c("povmap", "mdn"),
                 draw_weights = NULL,
+                area_draw_weights = NULL,
                 ...){
 
   #1. Initialize
@@ -791,8 +797,11 @@ xgb <- function(fixed,
     area_pool <- "in_sample"; sub_pool <- "in_sample"
     if (!is.null(draw_weights) && (!is.character(draw_weights) || length(draw_weights) != 1L || !draw_weights %in% names(smp_data)))
       stop("draw_weights must be the name of a column of smp_data.", call. = FALSE)
-  } else if (!is.null(draw_weights)) {
-    stop("draw_weights is used only with bootstrap_method = \"mdn\".", call. = FALSE)
+    if (!is.null(area_draw_weights) && (!is.character(area_draw_weights) || length(area_draw_weights) != 1L ||
+                                        !area_draw_weights %in% names(smp_data)))
+      stop("area_draw_weights must be the name of a column of smp_data.", call. = FALSE)
+  } else if (!is.null(draw_weights) || !is.null(area_draw_weights)) {
+    stop("draw_weights and area_draw_weights are used only with bootstrap_method = \"mdn\".", call. = FALSE)
   }
   if (deflate_from == "residuals" && !is.null(area_sampling_var))
     stop("deflate_from = \"residuals\" computes the sampling variance from the residuals; leave area_sampling_var NULL.", call. = FALSE)
@@ -1628,11 +1637,22 @@ xgb <- function(fixed,
     dw <- if (is.null(draw_weights)) fwk$smp_weights_vec else as.numeric(fwk$smp_data[[draw_weights]])
     if (anyNA(dw) || any(dw < 0) || sum(dw) <= 0)
       stop("draw_weights must be non-negative, without NA, with a positive sum.", call. = FALSE)
+    adw <- NULL
+    if (!is.null(area_draw_weights)) {
+      adw <- as.numeric(fwk$smp_data[[area_draw_weights]])
+      if (anyNA(adw) || any(adw < 0) || sum(adw) <= 0)
+        stop("area_draw_weights must be non-negative, without NA, with a positive sum.", call. = FALSE)
+      rng <- tapply(adw, as.character(sub_domains_direct$domains), function(v) diff(range(v)))
+      if (any(rng > 1e-8 * max(abs(adw))))
+        stop("area_draw_weights must be the same in every row of a domain.", call. = FALSE)
+    }
     mdn <- .xgb_mdn_bootstrap(
       pop = data.frame(sub = sp[[fwk$sub_domains]], domain = sp[[fwk$domains]], w = as.numeric(sp[[fwk$pop_weights]]),
                        hat_t = as.numeric(sp$hat_t)),
-      smp = data.frame(sub = sub_domains_direct[[sub_domains]], domain = sub_domains_direct$domains,
-                       y_t = transform_outcome(sub_domains_direct$outcome)$y, w = fwk$smp_weights_vec, dw = dw),
+      smp = local({ d <- data.frame(sub = sub_domains_direct[[sub_domains]], domain = sub_domains_direct$domains,
+                                    y_t = transform_outcome(sub_domains_direct$outcome)$y, w = fwk$smp_weights_vec, dw = dw)
+                    if (!is.null(adw)) d$adw <- adw
+                    d }),
       transformation = transformation, B = B, conf_level = conf_level, weighted_draws = mdn_weighted_draws,
       domains_out = domains_pred$domains)
     tb <- mdn$table
