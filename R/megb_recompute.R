@@ -1,9 +1,9 @@
 #' Recompute the uncertainty of a saved megb fit without refitting
 #'
 #' Turns the bootstrap output stored in a \code{megb()} fit into another uncertainty measure or interval, without
-#' refitting the model or rerunning the bootstrap. Its main use is to move a fit made before 17 Dec 2026, when the
-#' default was \code{mse_type = "var"} with the basic bootstrap interval, to the current default, the bootstrap
-#' MSE with the interval \eqn{\hat\theta \pm z\sqrt{MSE}}.
+#' refitting the model or rerunning the bootstrap. Its main uses are to move a fit made before 17 Dec 2026, when the
+#' default interval was the basic bootstrap interval, to the current default, the normal interval
+#' \eqn{\hat\theta \pm z\sqrt{V}}, and to switch between the variance and the bootstrap MSE.
 #'
 #' The fit stores, for each area, the variance of the replicates' errors (\code{var}) and their mean, the bootstrap
 #' bias (\code{boot_bias}, with its Monte Carlo standard error). The error of a replicate is its area estimate minus
@@ -21,8 +21,8 @@
 #' therefore available only from a fit that already carries it. The estimates are never changed.
 #'
 #' @param fit a \code{megb()} fit made with \code{mse = TRUE}.
-#' @param mse_type \code{"mse"} (default) for the bootstrap MSE, or \code{"var"} for the variance of the
-#'   replicates' errors, which excludes the bootstrap bias.
+#' @param mse_type \code{NULL} (default) keeps the fit's own measure. \code{"var"} gives the variance of the
+#'   replicates' errors, which excludes the bootstrap bias. \code{"mse"} gives the bootstrap MSE.
 #' @param ci_type \code{"normal"} (default) for the estimate plus or minus \eqn{z} times the root of the reported
 #'   value. \code{"basic"} keeps the basic bootstrap interval of a fit that has one. For a simulation fit,
 #'   \code{"percentile"} keeps the draws' percentile interval.
@@ -31,9 +31,8 @@
 #'   \code{ci_type} and \code{recomputed = TRUE} set. Point estimates are unchanged.
 #' @seealso \code{\link{megb}}
 #' @export
-megb_recompute_uncertainty <- function(fit, mse_type = c("mse", "var"), ci_type = NULL, conf_level = NULL) {
+megb_recompute_uncertainty <- function(fit, mse_type = NULL, ci_type = NULL, conf_level = NULL) {
   if (!inherits(fit, "megb")) stop("fit must be a megb() fit.")
-  mse_type <- match.arg(mse_type)
   if (is.null(fit$var)) stop("the fit has no uncertainty estimates. It was made with mse = FALSE.")
   call_arg <- function(name, default) {
     a <- fit$out_call[[name]]
@@ -51,6 +50,9 @@ megb_recompute_uncertainty <- function(fit, mse_type = c("mse", "var"), ci_type 
   # with the basic interval ("mse" gave the normal interval).
   src_type <- fit$mse_type
   if (is.null(src_type)) src_type <- if (sim) "mse" else match.arg(call_arg("mse_type", "var"), c("var", "mse"))
+  if (is.null(mse_type)) mse_type <- src_type
+  if (!is.character(mse_type) || length(mse_type) != 1L || !mse_type %in% c("var", "mse"))
+    stop("mse_type must be \"var\" or \"mse\".")
   src_ci <- fit$ci_type
   if (is.null(src_ci)) src_ci <- if (sim) "percentile" else if (src_type == "var") "basic" else "normal"
   choices <- if (sim) c("percentile", "normal") else c("normal", "basic")
