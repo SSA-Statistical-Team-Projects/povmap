@@ -123,13 +123,22 @@ summary.xgb <- function(object, ...) {
   )
 
   feature_names <- .xgb_feature_names(object$model)
+  if (is.null(feature_names)) feature_names <- object$framework$covariates
   n_features <- length(feature_names)
 
-  # information on xgb:
+  # information on xgb (the first booster with gbm_engine = "lightgbm" or n_bag > 1):
+  if (inherits(object$model, "lgb.Booster")) {
+    n_rounds <- tryCatch(object$model$current_iter(), error = function(e) {
+      lightgbm::lgb.restore_handle(object$model); object$model$current_iter() })
+    depth <- object$model$params$max_depth
+  } else {
+    n_rounds <- xgboost::xgb.get.num.boosted.rounds(object$model)
+    depth <- attributes(object$model)$params$max_depth
+  }
   xgb_info <- data.frame(c(
     object$transformation,
-    xgboost::xgb.get.num.boosted.rounds(object$model),
-    attributes(object$model)$params$max_depth,
+    n_rounds,
+    depth,
     n_features)
   )
 

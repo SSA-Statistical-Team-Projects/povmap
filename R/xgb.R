@@ -314,14 +314,20 @@ ht_var_weighted_mean <- function(y, w, g) {
 #'
 #' @return An object of class \code{xgb}, \code{emdi}, which includes point estimates,
 #' uncertainty, and confidence intervals at the domain level, along with details regarding
-#' the \code{xgb} model. Various generic functions such as \code{summary}, \code{estimators}
+#' the \code{xgb} model. \code{model} is the fitted booster, the first one when
+#' \code{n_bag > 1}. When \code{gbm_engine}, \code{n_bag} or \code{early_stopping_rounds} differ
+#' from their defaults the result also contains \code{gbm_engine}, \code{gb} (the engine
+#' settings), \code{bag_models} (all boosters of the point fit) and \code{bag_rounds} (their
+#' numbers of rounds). Various generic functions such as \code{summary}, \code{estimators}
 #' and \code{map_plot} are applicable to a model of the class \code{xgb}.
 #' @references
 #' Krennmair, P., & Schmid, T. (2022). Flexible Domain Prediction Using Mixed Effects
 #' Random Forests. Journal of Royal Statistical Society: Series C (Applied Statistics),
 #' Vol.71, No. 5, 1865–1894.\cr \cr
 #' Merfeld, J. D., Dang, H., & Newhouse, D. (2025). Improving Estimates of Mean Welfare and Uncertainty
-#' in Developing Countries (No. 10348). The World Bank.
+#' in Developing Countries (No. 10348). The World Bank.\cr \cr
+#' Geurts, P., Ernst, D., & Wehenkel, L. (2006). Extremely randomized trees. Machine Learning,
+#' 63, 3-42.
 #' @param perturb_benchmark logical. If \code{TRUE} and \code{benchmark_level}
 #'   is specified, the bootstrap benchmark target at each benchmark-level group
 #'   (e.g. state) is perturbed in every bootstrap iteration by adding
@@ -560,6 +566,42 @@ ht_var_weighted_mean <- function(y, w, g) {
 #'   covariates). The compute saving is the \code{pool_folds} model fits per
 #'   configuration that the area pool would otherwise need (the sub-area pool still
 #'   needs its own fits).
+#' @param gbm_engine the boosting library, \code{"xgboost"} (the default) or \code{"lightgbm"}.
+#'   The default is read from \code{getOption("xgb.gbm_engine", "xgboost")}. With
+#'   \code{"lightgbm"} the boosters are fitted as in \code{\link{megb}()}, whose default engine it
+#'   is, so that \code{xgb()} and \code{megb()} can differ by the random effect alone. The
+#'   hyperparameters keep xgboost's names. Depth d allows up to 2^d leaves,
+#'   \code{min_child_weight} is the minimum sum of weights in a leaf (LightGBM's own minimum of 20
+#'   rows per leaf is turned off), a covariate bin needs one row, and \code{eta}, \code{lambda},
+#'   \code{alpha}, \code{gamma}, \code{subsample}, \code{colsample_bytree} and
+#'   \code{max_delta_step} map to their LightGBM counterparts. LightGBM samples columns per tree and
+#'   per node only, so \code{colsample_bylevel} times \code{colsample_bynode} becomes its per-node
+#'   fraction. A parameter in \code{...} that LightGBM has no counterpart for stops the call, and
+#'   \code{lgb_<name>} sets LightGBM's \code{<name>} directly. Needs the lightgbm package. The
+#'   option \code{pool_tune} needs the xgboost engine.
+#' @param n_bag number of boosters whose predictions are averaged (bagging). Defaults to
+#'   \code{getOption("xgb.n_bag", 1L)}, a single booster as in earlier versions. Each booster
+#'   continues R's random-number stream, so it gets its own seed and, with
+#'   \code{early_stopping_rounds}, its own folds. This is the bagging of \code{megb()}, where it
+#'   averages runs that differ in their random cross-validation folds. With xgboost and fixed
+#'   rounds the boosters differ only through \code{subsample} and the column sampling, and with
+#'   LightGBM also through the random thresholds of \code{extra_trees}. The random-number stream is
+#'   put back after the first booster, so the draws that follow are those of \code{n_bag = 1}. As in
+#'   \code{megb()}, the bootstrap refits and the fold fits of the out-of-fold pools use one booster.
+#'   The point fit takes about \code{n_bag} times as long.
+#' @param early_stopping_rounds \code{NULL} (the default) trains every booster for \code{nrounds}
+#'   rounds, as in earlier versions. A whole number chooses the number of rounds of each booster by
+#'   cross-validation over \code{cv_nfold} folds that hold out whole domains, stopping
+#'   \code{early_stopping_rounds} rounds after the best round, with \code{nrounds} as the maximum.
+#'   The booster is then trained on all rows with that number of rounds. This is how
+#'   \code{megb()} chooses the rounds (it uses 10 with \code{nrounds = 1000}). The bootstrap
+#'   refits and the pool fold fits choose their rounds the same way. The rounds of each booster of
+#'   the point fit are returned in \code{bag_rounds}.
+#' @param cv_nfold number of domain folds for \code{early_stopping_rounds}. Defaults to 10, as in
+#'   \code{megb()}. Ignored when \code{early_stopping_rounds} is \code{NULL}.
+#' @param extra_trees logical. With \code{gbm_engine = "lightgbm"}, \code{TRUE} (the default, as in
+#'   \code{megb()}) draws each split threshold at random (extremely randomized trees, Geurts et
+#'   al. 2006). Ignored by xgboost, which has no such option.
 #' @section Out-of-fold residual pools, usage:
 #' \preformatted{
 #' tune <- xgb_tune(fixed, smp_data, smp_weights = "wt", domains = "dom",
@@ -680,10 +722,19 @@ xgb <- function(fixed,
                 pool_tune = NULL,
                 impute_single_ea = TRUE,
                 deflate_from = c("outcomes", "residuals"),
+                gbm_engine = getOption("xgb.gbm_engine", "xgboost"),
+                n_bag = getOption("xgb.n_bag", 1L),
+                early_stopping_rounds = NULL,
+                cv_nfold = 10L,
+                extra_trees = TRUE,
                 ...){
 
   #1. Initialize
   .assert_xgb_version()
+  gb <- .xgb_check_gb(gbm_engine, n_bag, early_stopping_rounds, cv_nfold, extra_trees)
+  if (!is.null(pool_tune) && !.xgb_gb_plain(gb))
+    stop("pool_tune reuses xgboost fits with a fixed number of rounds, so it needs gbm_engine = \"xgboost\", ",
+         "n_bag = 1 and early_stopping_rounds = NULL.", call. = FALSE)
   smearing <- match.arg(smearing)
   interval_scale <- match.arg(interval_scale)
   interval_method <- match.arg(interval_method)
@@ -822,7 +873,8 @@ xgb <- function(fixed,
                                L=L,
                                fwk=fwk,
                                variance_y = variance_y,
-                               transformation = transformation)
+                               transformation = transformation,
+                               gb = gb, smp_dom = sub_domains_direct$domains)
   } else {
     ## Configuration averaging: the usual point path for each configuration, each from set.seed(seed),
     ## so configuration 1 is fitted exactly as a scalar call with its values would be. The RNG state
@@ -851,7 +903,8 @@ xgb <- function(fixed,
                                        L=L,
                                        fwk=fwk,
                                        variance_y = variance_y,
-                                       transformation = transformation)
+                                       transformation = transformation,
+                                       gb = gb, smp_dom = sub_domains_direct$domains)
       if (k == 1) rng_after_first <- get(".Random.seed", envir = globalenv())
     }
     assign(".Random.seed", rng_after_first, envir = globalenv())
@@ -875,12 +928,14 @@ xgb <- function(fixed,
                            sub_sampling_var = sub_sampling_var, pool_folds = pool_folds, pool_seed = pool_seed,
                            pool_fit_seed = pool_fit_seed, pool_tune = pool_tune, seed = seed,
                            weighted_draw = (weightedBS == TRUE & !is.null(smp_weights)), impute_single_ea = impute_single_ea,
-                           deflate_from = deflate_from)
+                           deflate_from = deflate_from, gb = .xgb_gb_single(gb))
     if (is.null(configs)) xgb_model <- pr$fits[[1]] else { cfg_fits <- pr$fits; xgb_model <- cfg_fits[[1]] }
     pools_record <- pr$record
   }
 
-  xgb_fit <-  xgb_model$model
+  ## the boosters of the point fit: `model` is the first one (the only one by default)
+  gb_fit <- xgb_model$model
+  xgb_fit <- .xgb_gb_first(gb_fit)
   domains_pred <- xgb_model$predictions
   if (!is.null(configs)) {
     ## weighted average of the configurations' domain estimates (both orders), aligned by domain
@@ -1087,7 +1142,7 @@ xgb <- function(fixed,
     B_results_list <- foreach(j = 1:B,
                               .combine = rbind,
                               .errorhandling = "stop",
-                              .packages = c("xgboost"),
+                              .packages = c("xgboost", if (gb$engine == "lightgbm") "lightgbm"),
                               .options.snow = list(progress = progress)) %dopar% {
 
                                 # A PSOCK worker starts with collapse's default sort = TRUE;
@@ -1246,7 +1301,8 @@ xgb <- function(fixed,
                                                                     fwk=fwk,
                                                                     transform_outcome=transform_outcome,
                                                                     back_transform_outcome=back_transform_outcome,
-                                                                    L=L,variance_y=NULL,transformation=transformation)$predictions
+                                                                    L=L,variance_y=NULL,transformation=transformation,
+                                                                    gb = .xgb_gb_single(gb), smp_dom = B_sample[,fwk$domains])$predictions
 
 
 
@@ -1288,20 +1344,14 @@ xgb <- function(fixed,
                                     case_wts <- case_wts * case_domain_n / case_domain_sum_wts
                                   }
                                   #Estimate model
-                                  dtrain <- xgboost::xgb.DMatrix(
-                                    data = as.matrix(X_smp_boot),
-                                    label = transform_outcome(boot_data[,fwk$outcome])$y,
-                                    weight = (case_wts/mean(case_wts))
-                                  )
-                                  xgb_fit <- xgboost::xgb.train(
-                                    data               = dtrain,
-                                    params             = params,
-                                    nrounds            = nrounds,
-                                    verbose            = 0
-                                  )
+                                  xgb_fit <- .xgb_gb_train(X = as.matrix(X_smp_boot),
+                                                           y = transform_outcome(boot_data[,fwk$outcome])$y,
+                                                           w = (case_wts/mean(case_wts)),
+                                                           params = params, nrounds = nrounds,
+                                                           gb = .xgb_gb_single(gb), dom = boot_data[,fwk$domains])
                                   # Obtain predictions
                                   B_sub$sim <-
-                                    back_transform_outcome(predict(xgb_fit, as.matrix(X_pop_xgb))
+                                    back_transform_outcome(.xgb_gb_predict(xgb_fit, X_pop_xgb)
                                     )
                                   B_domains <- .boot_domain_wmean(x=B_sub$sim,g=B_sub[,fwk$domains],w=B_sub[,fwk$pop_weights],what="sim (case bootstrap)")
                                   B_domains <- data.frame("domains" = names(B_domains),"sim" = B_domains)
@@ -1647,10 +1697,19 @@ xgb <- function(fixed,
     for (k in seq_len(nrow(configs)))
       by_cfg[[paste0("Mean_config", k)]] <- cfg_hat_pc[match(as.character(result$ind$Domain), as.character(cfg_dom)), k]
     result$ind_by_config <- by_cfg
-    result$models <- lapply(cfg_fits, `[[`, "model")
+    result$models <- lapply(cfg_fits, function(f) .xgb_gb_first(f$model))
   }
 
   if (!is.null(pools_record)) result$pools <- pools_record
+
+  ## engine settings (gbm_engine, n_bag, early_stopping_rounds), recorded only when they differ from
+  ## the default single xgboost booster, so default results have the fields of earlier versions
+  if (!.xgb_gb_plain(gb)) {
+    result$gbm_engine <- gb$engine
+    result$gb <- gb
+    result$bag_models <- gb_fit$models
+    result$bag_rounds <- gb_fit$rounds
+  }
 
   class(result) <- c("xgb","povmap")
   return(result)
@@ -1700,7 +1759,8 @@ xgb <- function(fixed,
   sqrt(max(0, 1 - var_samp_t / var_resid_t))
 }
 
-point_estim_xgb <- function(params, smp_X, smp_Y, smp_weight, pop_X, sub_domains,nrounds,fwk,transform_outcome,back_transform_outcome,L,variance_y,smearing="naive",transformation=NULL) {
+point_estim_xgb <- function(params, smp_X, smp_Y, smp_weight, pop_X, sub_domains,nrounds,fwk,transform_outcome,back_transform_outcome,L,variance_y,smearing="naive",transformation=NULL,
+                            gb = .xgb_gb_spec(), smp_dom = NULL) {
 
   smp_Y_t <- transform_outcome(smp_Y)$y
 
@@ -1711,19 +1771,12 @@ point_estim_xgb <- function(params, smp_X, smp_Y, smp_weight, pop_X, sub_domains
     het_correction <- rep(1,length(smp_weight))
   }
 
-  dtrain <- xgboost::xgb.DMatrix(
-    data = as.matrix(smp_X),
-    label = smp_Y_t,
-    weight = smp_weight*het_correction/mean(smp_weight*het_correction)
-  )
-
-  xgb_fit <- xgboost::xgb.train(
-    data               = dtrain,
-    params             = params,
-    nrounds            = nrounds,
-    verbose            = 0
-
-  )
+  # One xgboost booster with the defaults, as in earlier versions. gb (gbm_engine, n_bag,
+  # early_stopping_rounds) can ask for LightGBM, bagging or cross-validated rounds, see .xgb_gb_train().
+  xgb_fit <- .xgb_gb_train(X = as.matrix(smp_X), y = smp_Y_t,
+                           w = smp_weight*het_correction/mean(smp_weight*het_correction),
+                           params = params, nrounds = nrounds, gb = gb, dom = smp_dom)
+  pop_hat_t <- .xgb_gb_predict(xgb_fit, pop_X)
 
 
 
@@ -1732,7 +1785,7 @@ point_estim_xgb <- function(params, smp_X, smp_Y, smp_weight, pop_X, sub_domains
     fwk$X_pop[,sub_domains],
     fwk$X_pop[,fwk$pop_weights],
     fwk$X_pop[,fwk$domains],
-    predict(xgb_fit, as.matrix(pop_X))
+    pop_hat_t
   )
   if (!is.null(fwk$benchmark_level)) {
     sub_pred_t <- data.frame(
@@ -1740,7 +1793,7 @@ point_estim_xgb <- function(params, smp_X, smp_Y, smp_weight, pop_X, sub_domains
       fwk$X_pop[,fwk$pop_weights],
       fwk$X_pop[,fwk$domains],
       fwk$X_pop[,fwk$benchmark_level],
-      predict(xgb_fit, as.matrix(pop_X))
+      pop_hat_t
     )
     colnames(sub_pred_t) <- c(fwk$sub_domains, fwk$pop_weights, fwk$domains, fwk$benchmark_level, "hat_t")
   } else {
