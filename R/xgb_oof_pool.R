@@ -50,7 +50,8 @@
 ## Out-of-fold prediction (model scale) of every sample row at its census cell's covariates `Xcell`.
 ## Each fold model is fitted on the other folds exactly as xgb() fits: weights rescaled within domain on the
 ## training rows, divided by their mean, times the heteroscedasticity factor.
-.xgb_oof_hat <- function(fold, X, y_t, w, dom, het, Xcell, params, nrounds, rescale_weights, seed, fit_seed) {
+.xgb_oof_hat <- function(fold, X, y_t, w, dom, het, Xcell, params, nrounds, rescale_weights, seed, fit_seed,
+                         gb = .xgb_gb_spec()) {
   hat <- rep(NA_real_, length(y_t)); X <- as.matrix(X)
   had <- exists(".Random.seed", envir = globalenv(), inherits = FALSE)
   if (had) old <- get(".Random.seed", envir = globalenv())
@@ -58,11 +59,11 @@
     te <- which(fold == k); tr <- which(fold != k)
     p <- params; if (!is.null(fit_seed)) p$seed <- fit_seed
     set.seed(seed)
-    dtrain <- xgboost::xgb.DMatrix(data = X[tr, , drop = FALSE], label = y_t[tr],
-                                    weight = .xgb_fit_weights(w[tr], dom[tr], rescale_weights, het[tr]))
-    fit <- xgboost::xgb.train(data = dtrain, params = p, nrounds = nrounds, verbose = 0)
+    fit <- .xgb_gb_train(X = X[tr, , drop = FALSE], y = y_t[tr],
+                         w = .xgb_fit_weights(w[tr], dom[tr], rescale_weights, het[tr]),
+                         params = p, nrounds = nrounds, gb = gb, dom = dom[tr])
     te <- te[!is.na(Xcell[te, 1])]
-    if (length(te)) hat[te] <- predict(fit, Xcell[te, , drop = FALSE])
+    if (length(te)) hat[te] <- .xgb_gb_predict(fit, Xcell[te, , drop = FALSE])
   }
   if (had) assign(".Random.seed", old, envir = globalenv()) else rm(".Random.seed", envir = globalenv())
   hat
@@ -196,7 +197,8 @@
 ## fits with resid_sub_domains, resid_domains, wt_sub_domains and wt_domains replaced, plus a record.
 .xgb_apply_pools <- function(fits, cfg_params, cfg_nrounds, fwk, X_smp_xgb, X_pop_xgb, transform_outcome, transformation,
                              rescale_weights, variance_y, domains, sub_domains, area_pool, sub_pool, area_deflate, sub_deflate,
-                             area_sampling_var, sub_sampling_var, pool_folds, pool_seed, pool_fit_seed, pool_tune, seed, weighted_draw = TRUE, impute_single_ea = TRUE, deflate_from = "outcomes") {
+                             area_sampling_var, sub_sampling_var, pool_folds, pool_seed, pool_fit_seed, pool_tune, seed, weighted_draw = TRUE, impute_single_ea = TRUE, deflate_from = "outcomes",
+                             gb = .xgb_gb_spec()) {
   cell <- fwk$smp_data[[sub_domains]]
   rows_pop <- match(cell, fwk$X_pop[[sub_domains]]); ok <- !is.na(rows_pop)
   if (any(vapply(fits, function(f) length(f$resid_total) != sum(ok), TRUE)))
@@ -231,7 +233,7 @@
     if (need_a) {
       hat <- if (!is.null(pool_tune)) .xgb_tune_oof_hat(pool_tune, fwk, cfg_params[[k]], cfg_nrounds[k], transformation,
                                                          rescale_weights, variance_y, domains) else
-        .xgb_oof_hat(fold_a, X_smp_xgb, y_t, w, dom_smp, het, Xcell, cfg_params[[k]], cfg_nrounds[k], rescale_weights, seed, pool_fit_seed)
+        .xgb_oof_hat(fold_a, X_smp_xgb, y_t, w, dom_smp, het, Xcell, cfg_params[[k]], cfg_nrounds[k], rescale_weights, seed, pool_fit_seed, gb)
       p_a <- .xgb_pools_from_resid((y_t - hat)[ok], w[ok], dom_pop)
       if (area_pool == "out_of_fold") { pa <- list(resid = p_a$resid_domains, w = p_a$wt_domains, nm = p_a$names); r_unit <- (y_t - hat)[ok] }
       if (area_pool == "by_status") {
@@ -242,7 +244,7 @@
       if (sub_pool == "out_of_fold_domain") ps <- list(resid = p_a$resid_sub_domains, w = p_a$wt_sub_domains)
     }
     if (sub_pool == "out_of_fold") {
-      hat <- .xgb_oof_hat(fold_s, X_smp_xgb, y_t, w, dom_smp, het, Xcell, cfg_params[[k]], cfg_nrounds[k], rescale_weights, seed, pool_fit_seed)
+      hat <- .xgb_oof_hat(fold_s, X_smp_xgb, y_t, w, dom_smp, het, Xcell, cfg_params[[k]], cfg_nrounds[k], rescale_weights, seed, pool_fit_seed, gb)
       p <- .xgb_pools_from_resid((y_t - hat)[ok], w[ok], dom_pop)
       ps <- list(resid = p$resid_sub_domains, w = p$wt_sub_domains)
     }
