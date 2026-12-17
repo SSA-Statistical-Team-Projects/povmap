@@ -635,6 +635,20 @@ ht_var_weighted_mean <- function(y, w, g) {
 #'   pools are returned in \code{mdn_pools}. In a synthetic test (16 samples, arcsin rate) the
 #'   95 percent intervals covered the truth in 99.4 percent of sampled and 96.9 percent of unsampled
 #'   domains. \code{"povmap"} with \code{area_pool = "in_sample"} covered 63 and 48 percent.
+#'   \code{"simulation"} is an opt-in alternative to both. It draws the area means themselves, given the sample. Each
+#'   replication resamples the sample's PSUs (rows, without \code{psu}) within each domain and refreshes the leaf values of
+#'   the boosters on the resample, keeping the trees' shapes. A sampled domain's model part comes from a fold booster that
+#'   held its domain out (\code{sim_folds} domain folds). An unsampled domain's comes from the point fit's boosters. The
+#'   variance components are estimated on a resample of whole domains, from the out-of-fold residuals. A sampled domain's
+#'   effect is then drawn given its residuals, and an unsampled domain's from \eqn{N(0, \sigma_u^2)}. With
+#'   \code{ea_noise_var} every census cell also gets an EA error with variance \eqn{\sigma_a^2}, as in the J3 bootstrap of
+#'   \code{megb()}, and a sampled cell's is drawn given its own residual. \code{Mean} is \code{xgb()}'s point estimate,
+#'   \code{var} is the mean squared deviation of the \code{B} draws from it, and the interval is the draws' percentile
+#'   interval. Diagnostics are in \code{sim_diag}. It is for transformations \code{"no"} and \code{"arcsin"}, with
+#'   \code{gbm_engine = "xgboost"} and no early stopping, benchmarking or \code{configs}. It takes about 15 leaf refreshes per
+#'   replication. In a synthetic test (16 samples, 80 areas, EA-level rows with EA noise) its 95 percent intervals with
+#'   \code{ea_noise_var} covered 93 percent of sampled and 94 percent of unsampled areas, against 99.8 and 96.6 percent for
+#'   the out-of-fold default, and were half as wide in sampled areas.
 #' @param draw_weights with \code{bootstrap_method = "mdn"}, the name of a column of \code{smp_data} whose
 #'   values set the draw probabilities of the residual pools. The paper uses the design weight times the
 #'   number of sampled households in the sample row. \code{NULL} (the default) uses \code{smp_weights}.
@@ -652,6 +666,9 @@ ht_var_weighted_mean <- function(y, w, g) {
 #' @param draw_households with \code{area_draw_weight = "mdn_legacy"}, the name of a column of
 #'   \code{smp_data} with the number of sampled households \eqn{h_j} in the row's EA. The design weight
 #'   \eqn{w_j} is taken as the row's \code{draw_weights} divided by \eqn{h_j}.
+#' @param ea_noise_var with \code{bootstrap_method = "simulation"}, the sampling-noise variance \eqn{s_j^2} of each sample row's transformed outcome, as the name of a column of \code{smp_data} or one number. It turns on the EA term, which needs one sample row per census cell (\code{sub_domains} are EAs). \code{NULL} (the default) draws no EA term.
+#' @param psu with \code{bootstrap_method = "simulation"}, the name of a column of \code{smp_data} with PSU ids. Rows that share a PSU within a domain are resampled together. \code{NULL} (the default) resamples rows.
+#' @param sim_folds with \code{bootstrap_method = "simulation"}, the number of domain folds for the boosters that give the sampled domains' model part and the out-of-fold residuals. Defaults to 10.
 #' @section Out-of-fold residual pools, usage:
 #' \preformatted{
 #' tune <- xgb_tune(fixed, smp_data, smp_weights = "wt", domains = "dom",
@@ -777,10 +794,13 @@ xgb <- function(fixed,
                 early_stopping_rounds = NULL,
                 cv_nfold = 10L,
                 extra_trees = TRUE,
-                bootstrap_method = c("povmap", "mdn"),
+                bootstrap_method = c("povmap", "mdn", "simulation"),
                 draw_weights = NULL,
                 area_draw_weight = c("population", "mdn_legacy"),
                 draw_households = NULL,
+                ea_noise_var = NULL,
+                psu = NULL,
+                sim_folds = 10L,
                 ...){
 
   #1. Initialize
@@ -812,6 +832,22 @@ xgb <- function(fixed,
       stop("draw_households must be the name of a column of smp_data.", call. = FALSE)
   } else if (!is.null(draw_weights)) {
     stop("draw_weights is used only with bootstrap_method = \"mdn\".", call. = FALSE)
+  }
+  if (bootstrap_method == "simulation") {
+    .xgb_check_sim(bootstrap_type, benchmark, configs, transformation, interval_scale, boot_estimates,
+                   area_pool, sub_pool, area_deflate, sub_deflate, pool_tune, mdn_explicit, gb)
+    area_pool <- "in_sample"; sub_pool <- "in_sample"
+    for (a in c("psu", "ea_noise_var")) {
+      v <- get(a)
+      if (!is.null(v) && is.character(v) && (length(v) != 1L || !v %in% names(smp_data)))
+        stop(a, " must be the name of a column of smp_data.", call. = FALSE)
+    }
+    if (!is.null(psu) && !is.character(psu)) stop("psu must be the name of a column of smp_data.", call. = FALSE)
+    if (!is.null(ea_noise_var) && !is.character(ea_noise_var) &&
+        !(is.numeric(ea_noise_var) && length(ea_noise_var) == 1L && is.finite(ea_noise_var) && ea_noise_var >= 0))
+      stop("ea_noise_var must be the name of a column of smp_data or one non-negative number.", call. = FALSE)
+  } else if (!is.null(psu) || !is.null(ea_noise_var)) {
+    stop("psu and ea_noise_var are used only with bootstrap_method = \"simulation\".", call. = FALSE)
   }
   area_draw_weight <- match.arg(area_draw_weight)
   if (area_draw_weight == "mdn_legacy") {
@@ -1650,7 +1686,46 @@ xgb <- function(fixed,
 
   #sub_domains_direct$hat <- back_transform_outcome(sub_domains_direct$outcome_t-xgb_model$resid_total)
 
-  if (bootstrap==T && bootstrap_method == "mdn") {
+  if (bootstrap==T && bootstrap_method == "simulation") {
+    ## simulation-based uncertainty, see R/xgb_sim.R
+    sp <- xgb_model$sub_predictions
+    het <- if (is.null(variance_y)) rep(1, nrow(fwk$smp_data)) else fwk$smp_data[, variance_y]^-0.5
+    w0 <- smp_weights_rescaled / mean(smp_weights_rescaled)
+    w_train <- w0 * het / mean(w0 * het)
+    dom_s <- as.character(sub_domains_direct$domains)
+    w_dom <- fwk$smp_weights_vec * ave(rep(1, length(dom_s)), dom_s, FUN = length) / ave(fwk$smp_weights_vec, dom_s, FUN = sum)
+    s2 <- if (is.null(ea_noise_var)) NULL else if (is.character(ea_noise_var)) as.numeric(fwk$smp_data[[ea_noise_var]]) else
+      rep(as.numeric(ea_noise_var), nrow(fwk$smp_data))
+    if (!is.null(s2) && (anyNA(s2) || any(s2 < 0))) stop("ea_noise_var must be non-negative, without NA.", call. = FALSE)
+    bsts <- if (inherits(gb_fit, "povmap_gb")) gb_fit$models else list(gb_fit)
+    S <- .megb_with_seed(if (is.null(seed)) sample.int(.Machine$integer.max, 1L) else as.integer(seed) + 104729L,
+      .xgb_sim_setup(bsts, params, nrounds, X_smp_xgb, transform_outcome(sub_domains_direct$outcome)$y, w_train, w_dom,
+                     dom_s, sub_domains_direct[[sub_domains]], X_pop_xgb, sp[[fwk$domains]], sp[[fwk$sub_domains]],
+                     as.numeric(sp[[fwk$pop_weights]]), as.numeric(sp$hat_t), transformation, sim_folds, s2,
+                     if (is.null(psu)) NULL else fwk$smp_data[[psu]], domains_pred$domains))
+    sim <- .xgb_sim_draws(S, B, seed)
+    pt <- domains_pred[, "hat_pc"]
+    al <- (1 - conf_level) / 2
+    result <- list(
+      ind = data.frame(Domain = domains_pred$domains, Mean = pt, Mean_agg = domains_pred[, "hat"]),
+      var = data.frame(Domain = domains_pred$domains, Mean = rowMeans((sim$theta - pt)^2)),
+      CI  = data.frame(Domain = domains_pred$domains,
+                       Lower = apply(sim$theta, 1, stats::quantile, probs = al, names = FALSE),
+                       Upper = apply(sim$theta, 1, stats::quantile, probs = 1 - al, names = FALSE)),
+      yhat=data.frame(sub_domains_direct[,c(sub_domains,"hat")]),
+      model = xgb_fit,
+      smp_data =  smp_data,
+      out_call = out_call,
+      transformation = transformation,
+      framework = fwk,
+      bootstrap_method = "simulation",
+      sim_diag = list(shift = data.frame(Domain = domains_pred$domains, Shift = rowMeans(sim$theta) - pt),
+                      sigma_u2 = sim$sigma_u2, sigma_e2 = sim$sigma_e2, sigma_a2 = sim$sigma_a2,
+                      ea_term = !is.null(s2), folds = S$K)
+    )
+    if (keep_replicates) result$replicates <- list(domains = as.character(domains_pred$domains), B = B,
+                                                   transformation = transformation, estimate = sim$theta)
+  } else if (bootstrap==T && bootstrap_method == "mdn") {
     ## the paper's residual bootstrap (Merfeld, Dang and Newhouse 2025), see .xgb_mdn_bootstrap()
     sp <- xgb_model$sub_predictions
     dw <- if (is.null(draw_weights)) fwk$smp_weights_vec else as.numeric(fwk$smp_data[[draw_weights]])
