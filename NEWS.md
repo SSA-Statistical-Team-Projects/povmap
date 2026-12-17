@@ -1,3 +1,7 @@
+# povmap 1.0.8.9020 (development): megb() uncertainty from saved replicates
+
+* New function `megb_uncertainty_from_replicates()`. It computes the bootstrap MSE or variance, the normal or basic interval, and the bootstrap bias of each area from saved replicate estimates and their bootstrap truths. It gives what `megb()` reports from the same replicates. Use it for runs that saved the replicates but not the fitted object, where `megb_recompute_uncertainty()` cannot be used. Defaults follow `megb()`, the MSE with the normal interval. For benchmarked estimates, pass the benchmarked replicates with the same truth.
+
 # povmap 1.0.8.9019 (development): megb() reports the bootstrap MSE with a normal interval by default
 
 * **Default change.** `megb()` now reports the bootstrap MSE by default (`mse_type = "mse"`) instead of the variance of the bootstrap errors (`"var"`). An error is a replicate's area estimate minus its bootstrap truth, on the reporting scale. The MSE is the mean over the replicates of the squared error, with the J3 EA term in the truth when `boot_truth = "ea"`. It includes the bootstrap bias, which the variance leaves out. Point estimates do not change, but `var`, `Var_bench` and the intervals of existing calls do.
