@@ -162,6 +162,25 @@
 #'   of the averaged estimate and likely overstates it slightly, since averaging lowers the
 #'   variance. \code{n_bag = 1} gives the results of earlier versions exactly. Needs fastmegb
 #'   from 15 Dec 2026 when above 1. xgboost only.
+#' @param uncertainty one of \code{"bootstrap"} (default) or \code{"simulation"} (opt-in, from
+#'   17 Dec 2026). \code{"bootstrap"} is the parametric bootstrap set by \code{bootstrap_refit}
+#'   and \code{boot_truth}. \code{"simulation"} draws the area means themselves, given the
+#'   sample, with the parameters drawn too. Each of \code{B} replications (200 when \code{B} is
+#'   not given) draws the fixed part by resampling the sample's PSUs with replacement within
+#'   each area and refitting the leaves of every tree on that resample, with the trees fixed.
+#'   It then estimates the variance components on a resample of whole sampled areas, draws
+#'   each sampled area's effect given the sample and each unsampled area's from
+#'   \eqn{N(0, \sigma_u^2)}, and, with \code{boot_truth = "ea"}, draws an error for every census
+#'   EA as the J3 bootstrap does (a sampled EA given its own residual). \code{Var} is the mean
+#'   squared deviation of the draws from the point estimate, and the interval is the draws'
+#'   percentile interval. Point estimates are unchanged. The draws, the drawn variance
+#'   components and the shift of the draws' mean from the point estimate are in
+#'   \code{boot_diag$simulation}. Needs \code{transformation = "no"}, the lightgbm or
+#'   xgboost engine and \code{mse_type = "var"}. The benchmarked draws use the point
+#'   estimate's target, and \code{perturb_benchmark} is not available.
+#' @param psu optional name of a column of \code{smp_data} with PSU ids, for
+#'   \code{uncertainty = "simulation"}. Rows of one area with the same id are resampled
+#'   together. Without it, every sample row is its own PSU, as for an EA-level model.
 #' @param clip bounds for the back-transformed unit predictions, applied before they are
 #'   aggregated to domain means. \code{FALSE} (the default) does not clip. \code{TRUE} clips to
 #'   [0, 1], for a rate or a poverty indicator modelled with \code{transformation = "no"}, and a
@@ -590,6 +609,8 @@ megb <- function(fixed,
                  tune_cores       = NULL,
                  clip             = FALSE,
                  n_bag            = getOption("megb.n_bag", 5L),
+                 uncertainty      = c("bootstrap", "simulation"),
+                 psu              = NULL,
                  ...) {
   # weightedBS: when TRUE and smp_weights is supplied, the bootstrap residual
   # sampling uses probabilities proportional to weights (mirroring xgb's
@@ -632,6 +653,24 @@ megb <- function(fixed,
             "For an EA-level model, pass ea_noise_var (the sampling variance of each sample row's direct value, ",
             "on the model scale) and, if possible, ea_id. Set boot_truth = \"area\" to silence this message.")
     boot_truth <- "area"
+  }
+  uncertainty     <- match.arg(uncertainty)
+  if (uncertainty == "simulation") {
+    if (!isTRUE(mse)) stop("uncertainty = \"simulation\" needs mse = TRUE.")
+    if (!identical(transformation, "no"))
+      stop("uncertainty = \"simulation\" supports transformation = \"no\" only so far.")
+    if (!.megb_fm_engine(gbm_engine))
+      stop("uncertainty = \"simulation\" needs gbm_engine = \"lightgbm\" or \"xgboost\".")
+    if (!missing(mse_type) && identical(match.arg(mse_type), "mse"))
+      stop("uncertainty = \"simulation\" reports the variance of the draws. Leave mse_type at \"var\".")
+    if (isTRUE(perturb_benchmark))
+      stop("uncertainty = \"simulation\" does not draw benchmark target errors yet. Set perturb_benchmark = FALSE.")
+    if (isTRUE(boot_synthetic)) stop("boot_synthetic = TRUE needs uncertainty = \"bootstrap\".")
+    if (!is.null(psu) && (!is.character(psu) || length(psu) != 1L || !psu %in% names(smp_data)))
+      stop("psu must name a column of smp_data.")
+    if (missing(B)) B <- 200
+  } else if (!is.null(psu)) {
+    stop("psu is used by uncertainty = \"simulation\" only.")
   }
   ci_scale        <- match.arg(ci_scale)
   if (ci_scale == "logit" && match.arg(mse_type) != "var")
@@ -1168,6 +1207,12 @@ megb <- function(fixed,
       boot_smp_data$.megb_ea_id <- .ea_cols$smp_id
       boot_pop_data$.megb_ea_id <- .ea_cols$pop_id
     }
+    # uncertainty = "simulation": the PSU ids travel as a column too.
+    if (!is.null(psu)) {
+      if (nrow(fwk$smp_data) != nrow(boot_smp_data))
+        stop("psu: the sample rows of the fit do not line up with the input rows.")
+      boot_smp_data$.megb_psu <- fwk$smp_data[[psu]]
+    }
     mse_estimated <- mse_megb(
       Y                      = megb_fit$inp_smp_data$target_var,
       X                      = megb_fit$X_proc,
@@ -1211,7 +1256,9 @@ megb <- function(fixed,
       ea_var                 = ea_var,
       boot_synthetic         = boot_synthetic,
       em_stop                = em_stop,
-      em_combine             = em_combine
+      em_combine             = em_combine,
+      uncertainty            = uncertainty,
+      psu                    = if (is.null(psu)) NULL else ".megb_psu"
     )
   }
 
@@ -1244,7 +1291,47 @@ megb <- function(fixed,
   var_bench_df <- NULL
   ci_bench_df  <- NULL
 
-  if (mse && !is.null(mse_estimated)) {
+  if (mse && !is.null(mse_estimated$simulation)) {
+    # ── 7-sim. uncertainty = "simulation": the draws are draws of the area mean given the sample. The reported
+    # Var is the mean squared deviation of the draws from the point estimate (their variance plus the squared
+    # shift of their mean from the point estimate), and the interval is the draws' percentile interval. ──
+    sim   <- mse_estimated$simulation
+    alpha <- 1 - conf_level
+    sim_tab <- function(est_df, draws) {
+      est_df$Domain <- as.character(est_df$Domain)
+      i <- match(est_df$Domain, as.character(sim$domains))
+      dr <- draws[i, , drop = FALSE]
+      q <- function(z, pr) apply(z, 1, stats::quantile, probs = pr, na.rm = TRUE, names = FALSE)
+      lo <- q(dr, alpha / 2); hi <- q(dr, 1 - alpha / 2)
+      if (ci_scale == "logit") {
+        eps <- 1e-4; lg <- function(p) stats::qlogis(pmin(pmax(p, eps), 1 - eps))
+        lo <- stats::plogis(q(lg(dr), alpha / 2)); hi <- stats::plogis(q(lg(dr), 1 - alpha / 2))
+      }
+      list(var = data.frame(Domain = est_df$Domain, Mean = rowMeans((dr - est_df$Mean)^2, na.rm = TRUE),
+                            stringsAsFactors = FALSE),
+           ci = data.frame(Domain = est_df$Domain, Lower = lo, Upper = hi, stringsAsFactors = FALSE),
+           shift = rowMeans(dr, na.rm = TRUE) - est_df$Mean)
+    }
+    clamp_sim <- function(df) {
+      y_obs <- fwk$Y_smp[is.finite(fwk$Y_smp)]
+      if (ci_scale == "truncated" && length(y_obs)) {
+        if (min(y_obs) >= 0) df$Lower <- pmax(df$Lower, 0)
+        if (min(y_obs) >= 0 && max(y_obs) <= 1) df$Upper <- pmin(df$Upper, 1)
+      }
+      df
+    }
+    st <- sim_tab(ind, sim$theta)
+    var_df <- st$var; ci_df <- clamp_sim(st$ci)
+    sim$shift <- data.frame(Domain = var_df$Domain, Shift = st$shift, stringsAsFactors = FALSE)
+    sim$var <- apply(sim$theta, 1, stats::var, na.rm = TRUE)
+    if (!is.null(benchmark) && !is.null(ind_bench) && !is.null(sim$theta_bench)) {
+      sb <- sim_tab(ind_bench, sim$theta_bench)
+      var_bench_df <- sb$var; ci_bench_df <- clamp_sim(sb$ci)
+    }
+    mse_estimated$simulation <- sim
+    mse_estimated$boot_ran_eff_sd_boot <- sqrt(sim$sigma_u2)
+    mse_estimated$boot_error_sd <- sqrt(if (all(is.na(sim$sigma_e2))) sim$sigma_a2 else sim$sigma_e2)
+  } else if (mse && !is.null(mse_estimated)) {
 
     alpha <- 1 - conf_level
     z_val <- qnorm(1 - alpha / 2)
@@ -1519,6 +1606,12 @@ megb <- function(fixed,
       boot_ran_eff_sd_q  = qsum(mse_estimated$boot_ran_eff_sd_boot),
       boot_error_sd_q    = qsum(mse_estimated$boot_error_sd)
     )
+    if (!is.null(mse_estimated$simulation)) {
+      sm <- mse_estimated$simulation
+      boot_diag$simulation <- list(replications = ncol(sm$theta), n_failed = sm$n_failed, domains = as.character(sm$domains),
+                                   draws = sm$theta, draws_bench = sm$theta_bench, sigma_u2 = sm$sigma_u2,
+                                   sigma_e2 = sm$sigma_e2, sigma_a2 = sm$sigma_a2, shift = sm$shift, var = sm$var)
+    }
     # boot_area_var: mode, the moment estimator sigma_b2(MM) and the pool sizes
     boot_diag$boot_area_var <- mse_estimated$boot_area_mm
     # boot_synthetic = TRUE: the point fit's synthetic area prediction, the replicates' (reporting scale, unbenchmarked), their truth and the MSE of the
@@ -1579,7 +1672,7 @@ megb <- function(fixed,
   if (identical(transformation, "arcsin") && arcsin_backtransform == "plain") result$arcsin_backtransform <- "plain"
   result$errors <- attr(point_bt, "errors")
   result$clip    <- clip_bounds
-  if (isTRUE(mse)) result$boot_truth <- boot_truth
+  if (isTRUE(mse)) { result$boot_truth <- boot_truth; result$uncertainty <- uncertainty }
   result$n_clipped <- clipped
   if (!is.null(bench_star)) {
     result$bench_target <- "truth"
