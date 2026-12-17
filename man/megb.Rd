@@ -117,12 +117,13 @@ reporting scale for every transformation. With \code{uncertainty = "simulation"}
 is \code{"mse"}. \code{\link{megb_recompute_uncertainty}} turns a saved fit from one measure
 into the other, or into the normal interval, without refitting.}
 
-\item{ci_type}{the interval. With the bootstrap, \code{"normal"} (default) or
-\code{"basic"}. \code{"normal"} is the estimate plus or minus \eqn{z} times the root of the
-value set by \code{mse_type}. \code{"basic"} is the basic bootstrap interval, the estimate
-minus the upper and lower quantiles of the centred errors, so it excludes the bootstrap bias.
-It was the default until 17 Dec 2026. With \code{uncertainty = "simulation"},
-\code{"percentile"} (default) or \code{"normal"}. \code{NULL} (default) picks the first.}
+\item{ci_type}{the interval. With the bootstrap, \code{"basic"} or \code{"normal"}.
+\code{"basic"} is the basic bootstrap interval, the estimate minus the upper and lower
+quantiles of the centred errors, so it excludes the bootstrap bias. \code{"normal"} is the
+estimate plus or minus \eqn{z} times the root of the value set by \code{mse_type}.
+\code{NULL} (default) pairs the interval with the measure, \code{"basic"} with
+\code{mse_type = "var"} and \code{"normal"} with \code{"mse"}. With
+\code{uncertainty = "simulation"}, \code{"percentile"} (default) or \code{"normal"}.}
 
 \item{ci_scale}{how the interval is formed with \code{transformation = "no"}, one of
 \code{"original"} (default), \code{"truncated"} or \code{"logit"}. With
@@ -596,9 +597,10 @@ An object of class \code{c("megb", "xgb", "povmap")} with elements:
       MSE. The element keeps its name for compatibility. \code{mse_type} in the
       result says which it holds. \code{NULL} if \code{mse = FALSE}.}
     \item{\code{CI}}{data frame of confidence intervals (\code{Domain},
-      \code{Lower}, \code{Upper}). With \code{ci_type = "normal"} (default) the
-      estimate plus or minus \eqn{z} times the root of \code{var}, with \code{"basic"}
-      the basic bootstrap interval. \code{NULL} if \code{mse = FALSE}.}
+      \code{Lower}, \code{Upper}). With \code{ci_type = "basic"} (default with
+      \code{mse_type = "var"}) the basic bootstrap interval, with \code{"normal"}
+      (default with \code{"mse"}) the estimate plus or minus \eqn{z} times the root of
+      \code{var}. \code{NULL} if \code{mse = FALSE}.}
 \item{\code{mse_type}, \code{ci_type}}{the measure in \code{var} and the
       interval in \code{CI}, with \code{mse = TRUE}.}
     \item{\code{yhat}}{data frame of back-transformed sample-unit predictions

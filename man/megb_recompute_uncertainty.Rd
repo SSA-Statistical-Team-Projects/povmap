@@ -17,9 +17,11 @@ megb_recompute_uncertainty(
 \item{mse_type}{\code{NULL} (default) keeps the fit's own measure. \code{"var"} gives the variance of the
 replicates' errors, which excludes the bootstrap bias. \code{"mse"} gives the bootstrap MSE.}
 
-\item{ci_type}{\code{"normal"} (default) for the estimate plus or minus \eqn{z} times the root of the reported
-value. \code{"basic"} keeps the basic bootstrap interval of a fit that has one. For a simulation fit,
-\code{"percentile"} keeps the draws' percentile interval.}
+\item{ci_type}{\code{"normal"} for the estimate plus or minus \eqn{z} times the root of the reported value.
+\code{"basic"} keeps the basic bootstrap interval of a fit that has one. For a simulation fit,
+\code{"percentile"} keeps the draws' percentile interval. \code{NULL} (default) pairs the interval with the
+measure as \code{megb()} does, \code{"basic"} with \code{"var"} (when the fit has it) and \code{"normal"} with
+\code{"mse"}.}
 
 \item{conf_level}{confidence level of the interval. \code{NULL} (default) takes the fit's own level.}
 }
@@ -29,9 +31,9 @@ the fit with \code{var}, \code{CI}, \code{var_bench} and \code{CI_bench} replace
 }
 \description{
 Turns the bootstrap output stored in a \code{megb()} fit into another uncertainty measure or interval, without
-refitting the model or rerunning the bootstrap. Its main uses are to move a fit made before 17 Dec 2026, when the
-default interval was the basic bootstrap interval, to the current default, the normal interval
-\eqn{\hat\theta \pm z\sqrt{V}}, and to switch between the variance and the bootstrap MSE.
+refitting the model or rerunning the bootstrap. Its main use is to turn a fit made with the default, the variance
+of the bootstrap errors with the basic bootstrap interval, into the bootstrap MSE with the interval
+\eqn{\hat\theta \pm z\sqrt{MSE}}, or the reverse.
 }
 \details{
 The fit stores, for each area, the variance of the replicates' errors (\code{var}) and their mean, the bootstrap

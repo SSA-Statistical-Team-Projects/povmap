@@ -1,9 +1,9 @@
 #' Recompute the uncertainty of a saved megb fit without refitting
 #'
 #' Turns the bootstrap output stored in a \code{megb()} fit into another uncertainty measure or interval, without
-#' refitting the model or rerunning the bootstrap. Its main uses are to move a fit made before 17 Dec 2026, when the
-#' default interval was the basic bootstrap interval, to the current default, the normal interval
-#' \eqn{\hat\theta \pm z\sqrt{V}}, and to switch between the variance and the bootstrap MSE.
+#' refitting the model or rerunning the bootstrap. Its main use is to turn a fit made with the default, the variance
+#' of the bootstrap errors with the basic bootstrap interval, into the bootstrap MSE with the interval
+#' \eqn{\hat\theta \pm z\sqrt{MSE}}, or the reverse.
 #'
 #' The fit stores, for each area, the variance of the replicates' errors (\code{var}) and their mean, the bootstrap
 #' bias (\code{boot_bias}, with its Monte Carlo standard error). The error of a replicate is its area estimate minus
@@ -23,9 +23,11 @@
 #' @param fit a \code{megb()} fit made with \code{mse = TRUE}.
 #' @param mse_type \code{NULL} (default) keeps the fit's own measure. \code{"var"} gives the variance of the
 #'   replicates' errors, which excludes the bootstrap bias. \code{"mse"} gives the bootstrap MSE.
-#' @param ci_type \code{"normal"} (default) for the estimate plus or minus \eqn{z} times the root of the reported
-#'   value. \code{"basic"} keeps the basic bootstrap interval of a fit that has one. For a simulation fit,
-#'   \code{"percentile"} keeps the draws' percentile interval.
+#' @param ci_type \code{"normal"} for the estimate plus or minus \eqn{z} times the root of the reported value.
+#'   \code{"basic"} keeps the basic bootstrap interval of a fit that has one. For a simulation fit,
+#'   \code{"percentile"} keeps the draws' percentile interval. \code{NULL} (default) pairs the interval with the
+#'   measure as \code{megb()} does, \code{"basic"} with \code{"var"} (when the fit has it) and \code{"normal"} with
+#'   \code{"mse"}.
 #' @param conf_level confidence level of the interval. \code{NULL} (default) takes the fit's own level.
 #' @return the fit with \code{var}, \code{CI}, \code{var_bench} and \code{CI_bench} replaced, and \code{mse_type},
 #'   \code{ci_type} and \code{recomputed = TRUE} set. Point estimates are unchanged.
@@ -56,7 +58,8 @@ megb_recompute_uncertainty <- function(fit, mse_type = NULL, ci_type = NULL, con
   src_ci <- fit$ci_type
   if (is.null(src_ci)) src_ci <- if (sim) "percentile" else if (src_type == "var") "basic" else "normal"
   choices <- if (sim) c("percentile", "normal") else c("normal", "basic")
-  if (is.null(ci_type)) ci_type <- if (sim) "percentile" else "normal"
+  # NULL pairs the interval with the measure, as megb() does: basic with var (where the fit has it), normal with mse.
+  if (is.null(ci_type)) ci_type <- if (sim) "percentile" else if (mse_type == "var" && src_ci == "basic") "basic" else "normal"
   if (!is.character(ci_type) || length(ci_type) != 1L || !ci_type %in% choices)
     stop("ci_type must be one of ", paste0("\"", choices, "\"", collapse = " or "), " for this fit.")
   if (ci_type != "normal" && ci_type != src_ci)

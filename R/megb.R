@@ -351,12 +351,13 @@
 #'   reporting scale for every transformation. With \code{uncertainty = "simulation"} the default
 #'   is \code{"mse"}. \code{\link{megb_recompute_uncertainty}} turns a saved fit from one measure
 #'   into the other, or into the normal interval, without refitting.
-#' @param ci_type the interval. With the bootstrap, \code{"normal"} (default) or
-#'   \code{"basic"}. \code{"normal"} is the estimate plus or minus \eqn{z} times the root of the
-#'   value set by \code{mse_type}. \code{"basic"} is the basic bootstrap interval, the estimate
-#'   minus the upper and lower quantiles of the centred errors, so it excludes the bootstrap bias.
-#'   It was the default until 17 Dec 2026. With \code{uncertainty = "simulation"},
-#'   \code{"percentile"} (default) or \code{"normal"}. \code{NULL} (default) picks the first.
+#' @param ci_type the interval. With the bootstrap, \code{"basic"} or \code{"normal"}.
+#'   \code{"basic"} is the basic bootstrap interval, the estimate minus the upper and lower
+#'   quantiles of the centred errors, so it excludes the bootstrap bias. \code{"normal"} is the
+#'   estimate plus or minus \eqn{z} times the root of the value set by \code{mse_type}.
+#'   \code{NULL} (default) pairs the interval with the measure, \code{"basic"} with
+#'   \code{mse_type = "var"} and \code{"normal"} with \code{"mse"}. With
+#'   \code{uncertainty = "simulation"}, \code{"percentile"} (default) or \code{"normal"}.
 #' @param B number of parametric bootstrap iterations for MSE estimation.
 #'   Defaults to \code{100}.
 #' @param bootstrap_cores number of cores for parallel bootstrap. \code{0} or
@@ -504,9 +505,10 @@
 #'       MSE. The element keeps its name for compatibility. \code{mse_type} in the
 #'       result says which it holds. \code{NULL} if \code{mse = FALSE}.}
 #'     \item{\code{CI}}{data frame of confidence intervals (\code{Domain},
-#'       \code{Lower}, \code{Upper}). With \code{ci_type = "normal"} (default) the
-#'       estimate plus or minus \eqn{z} times the root of \code{var}, with \code{"basic"}
-#'       the basic bootstrap interval. \code{NULL} if \code{mse = FALSE}.}
+#'       \code{Lower}, \code{Upper}). With \code{ci_type = "basic"} (default with
+#'       \code{mse_type = "var"}) the basic bootstrap interval, with \code{"normal"}
+#'       (default with \code{"mse"}) the estimate plus or minus \eqn{z} times the root of
+#'       \code{var}. \code{NULL} if \code{mse = FALSE}.}
 #'     \item{\code{mse_type}, \code{ci_type}}{the measure in \code{var} and the
 #'       interval in \code{CI}, with \code{mse = TRUE}.}
 #'     \item{\code{yhat}}{data frame of back-transformed sample-unit predictions
@@ -685,11 +687,11 @@ megb <- function(fixed,
   } else if (!is.null(psu)) {
     stop("psu is used by uncertainty = \"simulation\" only.")
   }
-  # ci_type: the interval. "normal" (default with the bootstrap) is the estimate plus or minus z times the root
-  # of the reported MSE or variance. "basic" is the basic bootstrap interval from the centred error quantiles.
-  # "percentile" (default with the simulation) is the percentile interval of the draws.
-  ci_choices <- if (uncertainty == "simulation") c("percentile", "normal") else c("normal", "basic")
-  if (is.null(ci_type)) ci_type <- ci_choices[1]
+  # ci_type: the interval. "basic" is the basic bootstrap interval from the centred error quantiles, the default
+  # with mse_type = "var". "normal" is the estimate plus or minus z times the root of the reported value, the
+  # default with mse_type = "mse". "percentile" (default with the simulation) is the draws' percentile interval.
+  ci_choices <- if (uncertainty == "simulation") c("percentile", "normal") else c("basic", "normal")
+  if (is.null(ci_type)) ci_type <- if (uncertainty == "simulation") "percentile" else if (mse_type == "mse") "normal" else "basic"
   if (!is.character(ci_type) || length(ci_type) != 1L || !ci_type %in% ci_choices)
     stop("ci_type must be one of ", paste0("\"", ci_choices, "\"", collapse = " or "),
          " with uncertainty = \"", uncertainty, "\".")
@@ -1301,8 +1303,8 @@ megb <- function(fixed,
   # ── 7. MSE / variance and CI ─────────────────────────────────────────────────
   # mse_type = "var" (default): the variance of the errors, estimate minus truth, on the reporting scale.
   #   mse_type = "mse": the bootstrap MSE, the mean over the replicates of (estimate - truth)^2.
-  # ci_type = "normal" (default from 17 Dec 2026): estimate +/- z * sqrt(reported value). ci_type = "basic":
-  #   the basic bootstrap interval from the centred error quantiles (the default before, with "var").
+  # ci_type = "basic" (default with "var"): the basic bootstrap interval from the centred error quantiles.
+  #   ci_type = "normal" (default with "mse"): estimate +/- z * sqrt(reported value).
   # Benchmarked values use the benchmarked replicates against the same truth.
   var_df       <- NULL
   ci_df        <- NULL
@@ -1404,9 +1406,9 @@ megb <- function(fixed,
     # The errors of the replicates on the reporting scale, each replicate's area estimate minus its bootstrap
     # truth (with boot_truth = "ea" the truth carries the J3 EA term). mse_type = "var" (default) reports their
     # variance, which leaves the bootstrap bias out. mse_type = "mse" reports their mean square, the
-    # bootstrap MSE, which includes the bootstrap bias. ci_type = "normal" (default) is the estimate plus or minus
+    # bootstrap MSE, which includes the bootstrap bias. ci_type = "normal" (default with "mse") is the estimate plus or minus
     # z times the root of the reported value. ci_type = "basic" is the basic bootstrap interval, the estimate
-    # minus the upper and lower quantiles of the centred errors. Both matrices of a pair are restricted to the
+    # minus the upper and lower quantiles of the centred errors. NULL pairs basic with var, normal with mse. Both matrices of a pair are restricted to the
     # same kept replicates by mse_megb.
     uncert_tab <- function(est_df, boot, truth) {
       est_df$Domain <- as.character(est_df$Domain)
