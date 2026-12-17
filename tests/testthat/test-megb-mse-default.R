@@ -72,3 +72,22 @@ test_that("megb_recompute_uncertainty reproduces a fresh run, both ways, raw and
   noba <- fv; noba$boot_bias <- NULL
   expect_error(povmap::megb_recompute_uncertainty(noba, mse_type = "mse"), "boot_bias")
 })
+
+test_that("megb_uncertainty_from_replicates gives megb()'s numbers from the replicate matrices", {
+  M <- .md_data()
+  rec <- new.env()
+  orig <- utils::getFromNamespace("mse_megb", "povmap")
+  keep <- function(...) { r <- orig(...); assign("r", r, envir = rec); r }
+  testthat::local_mocked_bindings(mse_megb = keep, .package = "povmap")
+  fm <- .md_fit(M); fv <- .md_fit(M, mse_type = "var")
+  r <- rec$r
+  rownames(r$tau_b_orig) <- rownames(r$tau_star_orig_unb) <- as.character(r$domains)
+  a <- povmap::megb_uncertainty_from_replicates(fm$ind[, c("Domain", "Mean")], r$tau_b_orig, r$tau_star_orig_unb)
+  expect_equal(a$MSE, fm$var$Mean[match(a$Domain, fm$var$Domain)], tolerance = 1e-12)
+  expect_equal(a$Lower, fm$CI$Lower[match(a$Domain, fm$CI$Domain)], tolerance = 1e-12)
+  expect_equal(a$Bias, fm$boot_bias$Bias[match(a$Domain, fm$boot_bias$Domain)], tolerance = 1e-12)
+  b <- povmap::megb_uncertainty_from_replicates(fv$ind[, c("Domain", "Mean")], r$tau_b_orig, r$tau_star_orig_unb, mse_type = "var")
+  expect_equal(b$Var, fv$var$Mean[match(b$Domain, fv$var$Domain)], tolerance = 1e-12)
+  expect_equal(b$Upper, fv$CI$Upper[match(b$Domain, fv$CI$Domain)], tolerance = 1e-12)
+  expect_error(povmap::megb_uncertainty_from_replicates(fm$ind[, c("Domain", "Mean")], r$tau_b_orig, r$tau_star_orig_unb[, -1]), "dimensions")
+})

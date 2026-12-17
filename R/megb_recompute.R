@@ -141,3 +141,77 @@ megb_recompute_uncertainty <- function(fit, mse_type = NULL, ci_type = NULL, con
   fit$recomputed <- TRUE
   fit
 }
+
+#' Uncertainty from saved bootstrap replicates
+#'
+#' Computes the bootstrap MSE or variance and the interval of each area from saved bootstrap replicates, without a
+#' \code{megb()} fit. It gives what \code{megb()} reports from the same replicates. Use it for runs that saved the
+#' replicate estimates and their bootstrap truths but not the fitted object, so that
+#' \code{\link{megb_recompute_uncertainty}} cannot be used.
+#'
+#' The error of a replicate is its area estimate minus its bootstrap truth, on the reporting scale. The MSE is the
+#' mean squared error over the replicates of an area. The variance is the variance of the errors, which leaves out the
+#' bootstrap bias. The normal interval is the estimate plus or minus \eqn{z} times the root of the reported value. The
+#' basic interval is the estimate minus the upper and lower quantiles of the centred errors. Missing replicates
+#' (\code{NA}) are dropped area by area, as \code{megb()} does. For benchmarked estimates, pass the benchmarked
+#' estimate and the benchmarked replicates with the same truth.
+#'
+#' @param estimate the point estimates. Either a data frame with columns \code{Domain} and \code{Mean}, or a named
+#'   numeric vector.
+#' @param boot matrix of replicate estimates, one row per area and one column per replicate.
+#' @param truth matrix of the replicates' bootstrap truths, of the same shape, with columns paired with \code{boot}.
+#' @param domains optional area names of the rows of \code{boot} and \code{truth}. Defaults to their row names, or
+#'   else to the order of \code{estimate}.
+#' @param mse_type \code{"mse"} (default) or \code{"var"}.
+#' @param ci_type \code{"normal"} or \code{"basic"}. \code{NULL} (default) pairs \code{"normal"} with \code{"mse"}
+#'   and \code{"basic"} with \code{"var"}, as \code{megb()} does.
+#' @param conf_level confidence level, default 0.95.
+#' @param bounds optional \code{c(lower, upper)} to clamp the interval, for example \code{c(0, 1)} for a rate.
+#' @return a data frame with \code{Domain}, \code{Mean} (the estimate), \code{MSE} or \code{Var}, \code{Lower},
+#'   \code{Upper}, \code{Bias} and \code{Bias_se} (mean error and its Monte Carlo standard error) and \code{n_rep}.
+#' @seealso \code{\link{megb}}, \code{\link{megb_recompute_uncertainty}}
+#' @export
+megb_uncertainty_from_replicates <- function(estimate, boot, truth, domains = NULL, mse_type = c("mse", "var"),
+                                             ci_type = NULL, conf_level = 0.95, bounds = NULL) {
+  mse_type <- match.arg(mse_type)
+  if (is.null(ci_type)) ci_type <- if (mse_type == "mse") "normal" else "basic"
+  ci_type <- match.arg(ci_type, c("normal", "basic"))
+  if (!is.numeric(conf_level) || length(conf_level) != 1L || !(conf_level > 0 && conf_level < 1))
+    stop("conf_level must be a number between 0 and 1.")
+  if (is.data.frame(estimate)) {
+    if (!all(c("Domain", "Mean") %in% names(estimate))) stop("estimate needs the columns Domain and Mean.")
+    est <- stats::setNames(as.numeric(estimate$Mean), as.character(estimate$Domain))
+  } else {
+    est <- as.numeric(estimate); names(est) <- names(estimate)
+  }
+  boot <- as.matrix(boot); truth <- as.matrix(truth)
+  if (!identical(dim(boot), dim(truth))) stop("boot and truth must have the same dimensions.")
+  if (is.null(domains)) domains <- rownames(boot)
+  if (is.null(domains)) {
+    if (nrow(boot) != length(est)) stop("boot has no row names and its rows do not match estimate. Pass domains.")
+    domains <- if (is.null(names(est))) as.character(seq_along(est)) else names(est)
+    if (is.null(names(est))) names(est) <- domains
+  }
+  domains <- as.character(domains)
+  if (length(domains) != nrow(boot)) stop("domains must have one name per row of boot.")
+  if (is.null(names(est))) stop("estimate needs area names, as a data frame or a named vector.")
+  i <- match(names(est), domains)
+  if (anyNA(i)) stop("areas of estimate missing from the replicates: ", paste(utils::head(names(est)[is.na(i)], 5), collapse = ", "))
+  err <- (boot - truth)[i, , drop = FALSE]
+  n <- rowSums(is.finite(err))
+  bias <- rowMeans(err, na.rm = TRUE)
+  EB <- .megb_error_interval(err, 1 - conf_level)
+  m <- if (mse_type == "mse") rowMeans(err^2, na.rm = TRUE) else EB$var
+  if (ci_type == "normal") {
+    z <- stats::qnorm(1 - (1 - conf_level) / 2)
+    lo <- est - z * sqrt(pmax(m, 0)); hi <- est + z * sqrt(pmax(m, 0))
+  } else {
+    lo <- est - EB$q_hi; hi <- est - EB$q_lo
+  }
+  if (!is.null(bounds)) { lo <- pmax(lo, bounds[1]); hi <- pmin(hi, bounds[2]) }
+  out <- data.frame(Domain = names(est), Mean = unname(est), m = unname(m), Lower = unname(lo), Upper = unname(hi),
+                    Bias = unname(bias), Bias_se = unname(apply(err, 1, stats::sd, na.rm = TRUE) / sqrt(pmax(n, 1))),
+                    n_rep = unname(n), stringsAsFactors = FALSE)
+  names(out)[3] <- if (mse_type == "mse") "MSE" else "Var"
+  out
+}
