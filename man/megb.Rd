@@ -55,6 +55,8 @@ megb(
   tune_cores = NULL,
   clip = FALSE,
   n_bag = getOption("megb.n_bag", 5L),
+  uncertainty = c("bootstrap", "simulation"),
+  psu = NULL,
   ...
 )
 }
@@ -465,6 +467,27 @@ one run per replicate. Its MSE is therefore that of a single run, which approxim
 of the averaged estimate and likely overstates it slightly, since averaging lowers the
 variance. \code{n_bag = 1} gives the results of earlier versions exactly. Needs fastmegb
 from 15 Dec 2026 when above 1. xgboost only.}
+
+\item{uncertainty}{one of \code{"bootstrap"} (default) or \code{"simulation"} (opt-in, from
+17 Dec 2026). \code{"bootstrap"} is the parametric bootstrap set by \code{bootstrap_refit}
+and \code{boot_truth}. \code{"simulation"} draws the area means themselves, given the
+sample, with the parameters drawn too. Each of \code{B} replications (200 when \code{B} is
+not given) draws the fixed part by resampling the sample's PSUs with replacement within
+each area and refitting the leaves of every tree on that resample, with the trees fixed.
+It then estimates the variance components on a resample of whole sampled areas, draws
+each sampled area's effect given the sample and each unsampled area's from
+\eqn{N(0, \sigma_u^2)}, and, with \code{boot_truth = "ea"}, draws an error for every census
+EA as the J3 bootstrap does (a sampled EA given its own residual). \code{Var} is the mean
+squared deviation of the draws from the point estimate, and the interval is the draws'
+percentile interval. Point estimates are unchanged. The draws, the drawn variance
+components and the shift of the draws' mean from the point estimate are in
+\code{boot_diag$simulation}. Needs \code{transformation = "no"}, the lightgbm or
+xgboost engine and \code{mse_type = "var"}. The benchmarked draws use the point
+estimate's target, and \code{perturb_benchmark} is not available.}
+
+\item{psu}{optional name of a column of \code{smp_data} with PSU ids, for
+\code{uncertainty = "simulation"}. Rows of one area with the same id are resampled
+together. Without it, every sample row is its own PSU, as for an EA-level model.}
 
 \item{clip}{bounds for the back-transformed unit predictions, applied before they are
 aggregated to domain means. \code{FALSE} (the default) does not clip. \code{TRUE} clips to

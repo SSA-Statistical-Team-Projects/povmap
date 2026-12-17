@@ -30,6 +30,8 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
                      boot_synthetic = FALSE,
                      em_stop = "plateau",
                      em_combine = "average",
+                     uncertainty = "bootstrap",
+                     psu = NULL,
                      ...) {
   # boot_synthetic = TRUE (MEGB_BOOT_FIX_PREREG_v8_final.md, option A): also return, for every replicate, the cross-fitted SYNTHETIC area prediction on the
   # reporting scale (booster part only, no area effect, the back-transform of an unsampled area), so that the MSE of the synthetic prediction of the sampled
@@ -200,6 +202,23 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
   # n_d_smp aligned to `domains`: zero for OOS domains
   n_d_smp <- as.numeric(n_d_smp_tab[match(domains, names(n_d_smp_tab))])
   n_d_smp[is.na(n_d_smp)] <- 0
+
+  # uncertainty = "simulation" (R/megb_sim.R): draws of the area means given the sample, with parameter draws;
+  # none of the bootstrap below runs.
+  if (identical(uncertainty, "simulation")) {
+    S <- .megb_sim_setup(Y, smp_data, pop_data, dom_name, domains,
+                         pop_dom_idx = match(as.character(pop_data[[dom_name]]), domains), pw_pop = pw_pop,
+                         w = smp_weights_vec, sort_smp = sort_smp, cov_names = cov_names, model = model,
+                         fold_fit = fold_fit, unit_pred_smp = unit_pred_smp, gb_smp = gb_smp,
+                         predict_sampled = predict_sampled, predict_unsampled = predict_unsampled,
+                         ea_mode = identical(boot_truth, "ea"), ea_var = ea_var,
+                         psu = if (is.null(psu)) NULL else smp_data[[psu]], gradient_params = gradient_params)
+    sim <- .megb_sim_draws(S, B, seed, bootstrap_cores)
+    sim$domains <- domains
+    if (!is.null(benchmark_fn))
+      sim$theta_bench <- apply(sim$theta, 2, function(th) as.numeric(benchmark_fn(th, smp_data, domains)))
+    return(list(simulation = sim, domains = domains))
+  }
 
   ran_obj  <- ran_comp(
     Y = Y, smp_data = smp_data, unit_pred_smp = unit_pred_smp,
