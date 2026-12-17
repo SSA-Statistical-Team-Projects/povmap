@@ -3,8 +3,8 @@
 # out-of-fold residual pools. The settings that megb() also has (gbm_engine, n_bag, the cross-validated
 # number of rounds) are carried in one list, `gb`, made by .xgb_gb_spec().
 #
-# With the defaults (gbm_engine = "xgboost", n_bag = 1, early_stopping_rounds = NULL) the booster is the
-# one xgboost::xgb.train() call that xgb() always made, with the same data, parameters and number of rounds,
+# The defaults are xgboost with n_bag = 5 (povmap 1.0.8.9014). With n_bag = 1 and early_stopping_rounds = NULL
+# the booster is the one xgboost::xgb.train() call that xgb() made before, with the same data, parameters and number of rounds,
 # and it draws from R's random-number stream exactly as before. Results are then those of earlier versions.
 #
 # The LightGBM engine maps xgb()'s parameter names onto LightGBM's in the same way as fastmegb, which fits
@@ -25,6 +25,14 @@
 # TRUE when the fit is the plain xgboost booster of earlier versions.
 .xgb_gb_plain <- function(gb) {
   identical(gb$engine, "xgboost") && gb$n_bag == 1L && is.null(gb$early_stopping_rounds)
+}
+
+# LightGBM set by options(xgb.gbm_engine) with no lightgbm installed: fall back to xgboost with a message.
+.xgb_resolve_engine <- function(gbm_engine, explicit) {
+  if (!identical(gbm_engine, "lightgbm") || explicit || requireNamespace("lightgbm", quietly = TRUE)) return(gbm_engine)
+  message("xgb(): the lightgbm package is not installed, so the boosters are fitted with xgboost. ",
+          "Install lightgbm for the default engine, or set gbm_engine = \"xgboost\" to silence this message.")
+  "xgboost"
 }
 
 .xgb_check_gb <- function(gbm_engine, n_bag, early_stopping_rounds, cv_nfold, extra_trees) {

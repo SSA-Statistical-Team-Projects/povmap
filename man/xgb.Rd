@@ -66,7 +66,7 @@ xgb(
   impute_single_ea = TRUE,
   deflate_from = c("outcomes", "residuals"),
   gbm_engine = getOption("xgb.gbm_engine", "xgboost"),
-  n_bag = getOption("xgb.n_bag", 1L),
+  n_bag = getOption("xgb.n_bag", 5L),
   early_stopping_rounds = NULL,
   cv_nfold = 10L,
   extra_trees = TRUE,
@@ -487,19 +487,29 @@ any cluster-level model error, so it is an upper-side estimate.}
 \item{gbm_engine}{the boosting library, \code{"xgboost"} (the default) or \code{"lightgbm"}.
 The default is read from \code{getOption("xgb.gbm_engine", "xgboost")}. With
 \code{"lightgbm"} the boosters are fitted as in \code{\link{megb}()}, whose default engine it
-is, so that \code{xgb()} and \code{megb()} can differ by the random effect alone. The
-hyperparameters keep xgboost's names. Depth d allows up to 2^d leaves,
+is. The hyperparameters keep xgboost's names and their defaults are unchanged. Depth d allows up to 2^d leaves,
 \code{min_child_weight} is the minimum sum of weights in a leaf (LightGBM's own minimum of 20
 rows per leaf is turned off), a covariate bin needs one row, and \code{eta}, \code{lambda},
 \code{alpha}, \code{gamma}, \code{subsample}, \code{colsample_bytree} and
 \code{max_delta_step} map to their LightGBM counterparts. LightGBM samples columns per tree and
 per node only, so \code{colsample_bylevel} times \code{colsample_bynode} becomes its per-node
 fraction. A parameter in \code{...} that LightGBM has no counterpart for stops the call, and
-\code{lgb_<name>} sets LightGBM's \code{<name>} directly. Needs the lightgbm package. The
-option \code{pool_tune} needs the xgboost engine.}
+\code{lgb_<name>} sets LightGBM's \code{<name>} directly. When the lightgbm package is not
+installed and LightGBM comes from the option rather than the argument, \code{xgb()} uses xgboost with a message.
+Hyperparameters tuned with \code{\link{xgb_tune}()}, which fits xgboost, are not tuned for
+LightGBM, and \code{pool_tune} needs \code{gbm_engine = "xgboost"} and \code{n_bag = 1}.
+In tests against the truth (20 eusilcA samples, 30 synthetic samples) LightGBM with 5 boosters and
+\code{extra_trees = TRUE}, which helps \code{megb()}, made \code{xgb()} less accurate:
+the RMSE of domain means rose by 1.75 points on eusilcA and 0.48 points on synthetic data, mostly in
+sampled domains. Without a random effect the random thresholds underfit the domain-level signal.
+LightGBM with \code{extra_trees = FALSE} was about as accurate as xgboost.}
 
 \item{n_bag}{number of boosters whose predictions are averaged (bagging). Defaults to
-\code{getOption("xgb.n_bag", 1L)}, a single booster as in earlier versions. Each booster
+\code{getOption("xgb.n_bag", 5L)}, as in \code{megb()}. It was 1 (a single booster) before
+povmap 1.0.8.9014, and \code{n_bag = 1} gives the results of earlier versions exactly. In the
+tests against the truth described under \code{gbm_engine}, 5 xgboost boosters lowered the
+RMSE of domain means by 0.34 points on eusilcA (SE 0.05) and 0.11 points on synthetic data
+(SE 0.03), in sampled and unsampled domains. Each booster
 continues R's random-number stream, so it gets its own seed and, with
 \code{early_stopping_rounds}, its own folds. This is the bagging of \code{megb()}, where it
 averages runs that differ in their random cross-validation folds. With xgboost and fixed
@@ -552,8 +562,9 @@ so that the sampling part of their variance is removed before back-transformatio
 An object of class \code{xgb}, \code{emdi}, which includes point estimates,
 uncertainty, and confidence intervals at the domain level, along with details regarding
 the \code{xgb} model. \code{model} is the fitted booster, the first one when
-\code{n_bag > 1}. When \code{gbm_engine}, \code{n_bag} or \code{early_stopping_rounds} differ
-from their defaults the result also contains \code{gbm_engine}, \code{gb} (the engine
+\code{n_bag > 1}. Unless the fit is a single xgboost booster with fixed rounds
+(\code{gbm_engine = "xgboost"}, \code{n_bag = 1}, \code{early_stopping_rounds = NULL}), the
+result also contains \code{gbm_engine}, \code{gb} (the engine
 settings), \code{bag_models} (all boosters of the point fit) and \code{bag_rounds} (their
 numbers of rounds). Various generic functions such as \code{summary}, \code{estimators}
 and \code{map_plot} are applicable to a model of the class \code{xgb}.
