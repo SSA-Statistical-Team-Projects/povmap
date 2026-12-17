@@ -258,14 +258,21 @@
 #' EA error plus independent noise with variance \eqn{s_j^2}. \eqn{\sigma_a^2} is estimated by
 #' maximum likelihood from the fit's marginal residuals, under a random intercept by area with
 #' error variance \eqn{\sigma_a^2 + s_j^2}, without weights. It is returned in \code{ea_term}.
-#' Point estimates are unchanged. Needs \code{MSE = TRUE}, the parametric bootstrap, a one-fold
-#' model, normal household errors and no \code{MSE_pop_weights}. Defaults to \code{NULL}, the
-#' usual bootstrap.
+#' Point estimates are unchanged. With \code{uncertainty = "simulation"} the EA term acts on the
+#' \code{L} Monte Carlo populations instead. Census EAs draw their unit errors with variance
+#' \eqn{\sigma_a^2}, while the shrinkage of the sampled areas keeps the full
+#' \eqn{\sigma_e^2}. This changes the point estimates as well as the simulation variance,
+#' because the back-transformation is nonlinear. Census EAs are drawn independently of the
+#' sample, as in the usual EBP. Needs \code{MSE = TRUE}, the parametric bootstrap or
+#' \code{uncertainty = "simulation"}, a one-fold model, normal household errors and no
+#' \code{MSE_pop_weights}. Defaults to \code{NULL}, the usual bootstrap or simulation.
 #' @param ea_id optional name of a column in both \code{smp_data} and \code{pop_data} that
 #' identifies census EAs, for \code{ea_noise_var}. A sample row whose id is in the population then
 #' shares its EA error with that census EA in each bootstrap replicate. Each id may appear in at
 #' most one sample row. Without it, every population row is its own EA and the sample rows draw
 #' their EA errors independently.
+#' With \code{uncertainty = "simulation"} it only groups population rows into EAs that share
+#' one error.
 #' @param ea_var optional \eqn{\sigma_a^2} on the transformed scale, used with
 #' \code{ea_noise_var} in place of the estimate.
 #' @return An object of class "ebp", "povmap" that provides estimators for
@@ -585,6 +592,10 @@ ebp <- function(fixed,
   framework$gls_error_var <- gls_error_var
   framework$gls_negative_var <- gls_negative_var
   framework$ebp_opts <- ebp_opts
+  ## ea_noise_var with uncertainty = "simulation": the EA term acts on the Monte Carlo populations, so it is
+  ## set up inside point_estim(), after the fit (R/ebp_ea_term.R).
+  if (ea_on && identical(ebp_opts$uncertainty, "simulation"))
+    framework$ea_sim <- list(ea_noise_var = ea_noise_var, ea_id = ea_id, ea_var = ea_var)
   ## glsf: build the census design matrix once, as gen_model() builds it, instead of once per call (once per bootstrap
   ## replicate). Not returned: ebp_out keeps a named subset of the framework. options(povmap.X_pop_cache = FALSE)
   ## restores the per-call build.
@@ -659,7 +670,9 @@ ebp <- function(fixed,
     # uncertainty = "simulation": the variance across the L Monte Carlo populations (point_estimation.R).
     # Otherwise the parametric bootstrap, which can be found in script mse_estimation.R.
     # ea_noise_var / ea_var: the EA term of the bootstrap (R/ebp_ea_term.R), set up once from the point fit.
-    if (ea_on) framework$ea_term <- .ebp_ea_setup(framework, point_estim, ea_noise_var, ea_id, ea_var)
+    ## Under uncertainty = "simulation" point_estim() has already set it up.
+    if (ea_on) framework$ea_term <- if (!is.null(point_estim$ea_term)) point_estim$ea_term else
+      .ebp_ea_setup(framework, point_estim, ea_noise_var, ea_id, ea_var)
     mse_estimates <- if (identical(ebp_opts$uncertainty, "simulation")) sim_var else parametric_bootstrap(
       framework = framework,
       point_estim = point_estim,
