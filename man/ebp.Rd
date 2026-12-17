@@ -352,15 +352,22 @@ draw truth errors with variance \eqn{\sigma_a^2} only, and each bootstrap sample
 EA error plus independent noise with variance \eqn{s_j^2}. \eqn{\sigma_a^2} is estimated by
 maximum likelihood from the fit's marginal residuals, under a random intercept by area with
 error variance \eqn{\sigma_a^2 + s_j^2}, without weights. It is returned in \code{ea_term}.
-Point estimates are unchanged. Needs \code{MSE = TRUE}, the parametric bootstrap, a one-fold
-model, normal household errors and no \code{MSE_pop_weights}. Defaults to \code{NULL}, the
-usual bootstrap.}
+Point estimates are unchanged. With \code{uncertainty = "simulation"} the EA term acts on the
+\code{L} Monte Carlo populations instead. Census EAs draw their unit errors with variance
+\eqn{\sigma_a^2}, while the shrinkage of the sampled areas keeps the full
+\eqn{\sigma_e^2}. This changes the point estimates as well as the simulation variance,
+because the back-transformation is nonlinear. Census EAs are drawn independently of the
+sample, as in the usual EBP. Needs \code{MSE = TRUE}, the parametric bootstrap or
+\code{uncertainty = "simulation"}, a one-fold model, normal household errors and no
+\code{MSE_pop_weights}. Defaults to \code{NULL}, the usual bootstrap or simulation.}
 
 \item{ea_id}{optional name of a column in both \code{smp_data} and \code{pop_data} that
 identifies census EAs, for \code{ea_noise_var}. A sample row whose id is in the population then
 shares its EA error with that census EA in each bootstrap replicate. Each id may appear in at
 most one sample row. Without it, every population row is its own EA and the sample rows draw
-their EA errors independently.}
+their EA errors independently.
+With \code{uncertainty = "simulation"} it only groups population rows into EAs that share
+one error.}
 
 \item{ea_var}{optional \eqn{\sigma_a^2} on the transformed scale, used with
 \code{ea_noise_var} in place of the estimate.}
