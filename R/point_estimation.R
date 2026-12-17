@@ -151,6 +151,12 @@ point_estim <- function(framework,
     est_par$ebp_aux <- ebp_opts_aux(framework = framework, fixed = fixed,
                                     transformation_par = transformation_par, model_par = est_par)
   }
+  ## ebp(ea_noise_var) with uncertainty = "simulation": sigma_a^2 for the census EAs of the Monte Carlo
+  ## populations (R/ebp_ea_term.R). framework$ea_sim is NULL otherwise, and nothing here runs.
+  if (!is.null(framework$ea_sim)) {
+    framework$ea_term <- .ebp_ea_setup(framework, list(model_par = est_par), framework$ea_sim$ea_noise_var,
+                                       framework$ea_sim$ea_id, framework$ea_sim$ea_var)
+  }
   
   
   # Monte-Carlo approximation --------------------------------------------------
@@ -229,7 +235,8 @@ point_estim <- function(framework,
     shift_par = shift_par,
     model_par = est_par,
     gen_model = gen_par,
-    model = mixed_model
+    model = mixed_model,
+    ea_term = framework$ea_term
   ))
 } # End point estimation function
 

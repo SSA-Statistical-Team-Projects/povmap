@@ -199,7 +199,11 @@ ebp_draw_variance_components <- function(framework, model_par) {
 # Household errors and area effects of one Monte Carlo population under the options. The random numbers are drawn
 # in the order errors_gen() draws them: household errors, then out-of-sample areas, then in-sample areas.
 errors_gen_opts <- function(framework, model_par, gen_model) {
-  epsilon <- if (identical(framework$ebp_opts$household_errors, "empirical")) {
+  ea <- framework$ea_term
+  epsilon <- if (!is.null(ea) && identical(framework$ebp_opts$uncertainty, "simulation")) {
+    ## ebp(ea_noise_var) with uncertainty = "simulation": census EA errors with sigma_a^2 only (R/ebp_ea_term.R).
+    .ebp_ea_census_errors(ea, scale = if (ea$sigmae2_fit > 0) model_par$sigmae2est / ea$sigmae2_fit else 1)
+  } else if (identical(framework$ebp_opts$household_errors, "empirical")) {
     pool <- model_par$ebp_aux$pool
     pool[sample.int(length(pool), framework$N_pop, replace = TRUE)]
   } else {

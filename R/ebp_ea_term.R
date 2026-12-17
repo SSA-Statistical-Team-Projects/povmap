@@ -12,17 +12,24 @@
 # sigma_a^2 is estimated by ML from the fit's marginal residuals y_j - x_j'beta, under a random intercept by area
 # with error variance sigma_a^2 + s_j^2 (.megb_ea_sigma2(), unweighted), or set with ea_var.
 # Point estimates are unchanged. Without ea_noise_var the bootstrap is the default one, draw for draw.
+#
+# With uncertainty = "simulation" (17 Dec 2026) the EA term acts on the L Monte Carlo populations instead.
+# Census EAs draw their household error term with variance sigma_a^2, not sigma_e^2. The in-sample shrinkage
+# (gamma) still uses the full sigma_e^2, because the sample rows do carry the noise. The simulated mean then
+# changes, so the point estimates change too (the back-transformation is nonlinear). sigma_a^2 is set up from
+# the point fit before the Monte Carlo loop. A variance-component draw scales it by drawn sigma_e^2 / fitted
+# sigma_e^2. Census EAs are drawn independently of the sample, as in the usual EBP, so ea_id only groups
+# population rows into EAs here.
 
 # Internal: settings the EA term does not support.
 .ebp_check_ea_setting <- function(ea_on, MSE, boot_type, smp_subdomains, pop_subdomains, MSE_pop_weights,
                                   household_errors, uncertainty) {
   if (!ea_on) return(invisible(TRUE))
   why <- c(if (!isTRUE(MSE)) "MSE = TRUE",
-           if (!identical(boot_type, "parametric")) "boot_type = \"parametric\"",
+           if (identical(uncertainty, "bootstrap") && !identical(boot_type, "parametric")) "boot_type = \"parametric\"",
            if (!is.null(smp_subdomains) || !is.null(pop_subdomains)) "a one-fold model (no subdomains)",
            if (!is.null(MSE_pop_weights)) "MSE_pop_weights = NULL",
-           if (!identical(household_errors, "normal")) "household_errors = \"normal\"",
-           if (!identical(uncertainty, "bootstrap")) "uncertainty = \"bootstrap\"")
+           if (!identical(household_errors, "normal")) "household_errors = \"normal\"")
   if (length(why)) stop("ea_noise_var needs ", paste(why, collapse = ", "), ".")
   invisible(TRUE)
 }
@@ -52,6 +59,7 @@
     smp_match <- match(sid, lev)
   }
   list(sigma_a2 = sigma_a2, s2 = s2, source = src, sigma_u2_ea_fit = su2, pop_ea = pop_ea, n_ea = n_ea,
+       sigmae2_fit = as.numeric(point_estim$model_par$sigmae2est),
        smp_match = smp_match, n_ea_pop = n_ea, n_sampled_ea_matched = sum(!is.na(smp_match)))
 }
 
@@ -62,4 +70,10 @@
   m <- which(!is.na(ea$smp_match))
   if (length(m) && !is.null(a_ea)) a[m] <- a_ea[ea$smp_match[m]]
   a + stats::rnorm(n, 0, sqrt(ea$s2))
+}
+
+# Internal: uncertainty = "simulation". The household error term of one Monte Carlo population, one N(0, sigma_a^2)
+# draw per census EA. scale is drawn sigma_e^2 / fitted sigma_e^2 under draw_variance_components, otherwise 1.
+.ebp_ea_census_errors <- function(ea, scale = 1) {
+  stats::rnorm(ea$n_ea, 0, sqrt(ea$sigma_a2 * scale))[ea$pop_ea]
 }
