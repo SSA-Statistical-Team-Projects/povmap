@@ -51,11 +51,34 @@ test_that("xgb(bootstrap_method = \"simulation\") keeps the point estimate and r
 test_that("the option's limits are enforced", {
   skip_if_not_installed("xgboost")
   d <- make_pool_data()
-  expect_error(sim_fit(d, ea_noise_var = "vy"), "only with bootstrap_method")
+  expect_error(sim_fit(d, bootstrap_method = "povmap", ea_noise_var = "vy"), "only with bootstrap_method")
   expect_error(sim_fit(d, bootstrap_method = "simulation", transformation = "log"), "\"no\" and \"arcsin\"")
   expect_error(sim_fit(d, bootstrap_method = "simulation", area_pool = "out_of_fold"), "no residual pools")
   expect_error(sim_fit(d, bootstrap_method = "simulation", gbm_engine = "lightgbm"), "xgboost")
   expect_error(sim_fit(d, bootstrap_method = "simulation", ea_noise_var = "nope"), "column of smp_data")
   d$smp$sub[2] <- d$smp$sub[1]
   expect_error(sim_fit(d, bootstrap_method = "simulation", ea_noise_var = "vy"), "one sample row per census cell")
+})
+
+test_that("the simulation is the default only where the EA term can be built", {
+  skip_if_not_installed("xgboost")
+  d <- make_pool_data()
+  a <- list(fixed = y ~ x1 + x2, smp_data = d$smp, smp_weights = "wt", pop_data = d$pop, pop_weights = "npop",
+            domains = "dom", sub_domains = "sub", transformation = "arcsin", bootstrap = TRUE, B = 20, L = 10, seed = 11,
+            nrounds = 15, max_depth = 2, eta = 0.3, min_child_weight = 1, subsample = 0.6, colsample_bytree = 0.6)
+  run <- function(...) { x <- utils::modifyList(a, list(...)); utils::capture.output(r <- do.call(povmap::xgb, x)); r }
+  ## with ea_noise_var the default is the simulation
+  e <- suppressWarnings(suppressMessages(run(ea_noise_var = "vy")))
+  expect_identical(e$bootstrap_method, "simulation")
+  expect_identical(e$CI, suppressWarnings(suppressMessages(run(ea_noise_var = "vy", bootstrap_method = "simulation")))$CI)
+  ## without it: the out-of-fold bootstrap of earlier versions, with a message
+  expect_message(f <- suppressWarnings(run()), "out-of-fold residual bootstrap")
+  g <- suppressWarnings(suppressMessages(run(bootstrap_method = "povmap")))
+  f$out_call <- g$out_call <- NULL; f$model <- g$model <- NULL
+  expect_identical(f, g)
+  expect_null(f$bootstrap_method)
+  ## calls that do not fit the simulation fall back too
+  expect_message(suppressWarnings(run(ea_noise_var = "vy", area_pool = "out_of_fold")), "does not fit it")
+  ## no bootstrap: no message
+  expect_no_message(suppressWarnings(run(bootstrap = FALSE)))
 })

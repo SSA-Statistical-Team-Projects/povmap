@@ -613,7 +613,10 @@ ht_var_weighted_mean <- function(y, w, g) {
 #' @param extra_trees logical. With \code{gbm_engine = "lightgbm"}, \code{TRUE} (the default, as in
 #'   \code{megb()}) draws each split threshold at random (extremely randomized trees, Geurts et
 #'   al. 2006). Ignored by xgboost, which has no such option.
-#' @param bootstrap_method \code{"povmap"} (the default) is the residual bootstrap described above.
+#' @param bootstrap_method the interval method. \code{"simulation"} (described below) is the default when its EA term can be built, that is
+#'   when \code{bootstrap = TRUE}, \code{ea_noise_var} is given, \code{sub_domains} is the EA (one sample row each) and the
+#'   call fits its limits. Otherwise, when \code{bootstrap_method} is left unset, \code{xgb()} uses \code{"povmap"} with a
+#'   message, so earlier calls give the results they gave before. \code{"povmap"} is the residual bootstrap described above.
 #'   \code{"mdn"} is the residual bootstrap of Merfeld, Dang and Newhouse (2025), as in the replication
 #'   script \code{xgbootstrap_weightedbs.R} of their REStat package. It is opt-in, for transformations
 #'   \code{"no"} and \code{"arcsin"}, without benchmarking or \code{configs}. It differs in five ways.
@@ -635,7 +638,7 @@ ht_var_weighted_mean <- function(y, w, g) {
 #'   pools are returned in \code{mdn_pools}. In a synthetic test (16 samples, arcsin rate) the
 #'   95 percent intervals covered the truth in 99.4 percent of sampled and 96.9 percent of unsampled
 #'   domains. \code{"povmap"} with \code{area_pool = "in_sample"} covered 63 and 48 percent.
-#'   \code{"simulation"} is an opt-in alternative to both. It draws the area means themselves, given the sample. Each
+#'   \code{"simulation"} differs from both. It draws the area means themselves, given the sample. Each
 #'   replication resamples the sample's PSUs (rows, without \code{psu}) within each domain and refreshes the leaf values of
 #'   the boosters on the resample, keeping the trees' shapes. A sampled domain's model part comes from a fold booster that
 #'   held its domain out (\code{sim_folds} domain folds). An unsampled domain's comes from the point fit's boosters. The
@@ -650,7 +653,8 @@ ht_var_weighted_mean <- function(y, w, g) {
 #'   \code{ea_noise_var} covered 93 percent of sampled and 94 percent of unsampled areas, against 99.8 and 96.6 percent for
 #'   the out-of-fold default, and were half as wide in sampled areas.
 #'   In the Malawi simulation (30 samples per design, EA layout) its sampled-TA coverage was 92 to 96 percent,
-#'   but it under-covered unsampled TAs (86 and 88 percent), so read unsampled intervals with care. The EA term needs
+#'   but it under-covered unsampled TAs (86 and 88 percent), from a bias of the point fit in one region's unsampled
+#'   TAs that no variance estimated from sampled TAs can show. The EA term needs
 #'   \code{sub_domains} to be the EA, with one census row per EA.
 #' @param draw_weights with \code{bootstrap_method = "mdn"}, the name of a column of \code{smp_data} whose
 #'   values set the draw probabilities of the residual pools. The paper uses the design weight times the
@@ -797,7 +801,7 @@ xgb <- function(fixed,
                 early_stopping_rounds = NULL,
                 cv_nfold = 10L,
                 extra_trees = TRUE,
-                bootstrap_method = c("povmap", "mdn", "simulation"),
+                bootstrap_method = c("simulation", "povmap", "mdn"),
                 draw_weights = NULL,
                 area_draw_weight = c("population", "mdn_legacy"),
                 draw_households = NULL,
@@ -822,7 +826,33 @@ xgb <- function(fixed,
   area_pool <- match.arg(area_pool)
   sub_pool <- match.arg(sub_pool)
   deflate_from <- match.arg(deflate_from)
+  bootstrap_method_default <- missing(bootstrap_method)
   bootstrap_method <- match.arg(bootstrap_method)
+  if (bootstrap_method_default) {
+    ## The simulation is the default where its EA term can be built. Otherwise the out-of-fold residual
+    ## bootstrap of earlier versions runs, with a message, so that existing calls keep working.
+    if (!isTRUE(bootstrap)) {
+      bootstrap_method <- "povmap"
+    } else {
+      why <- NULL
+      if (is.null(ea_noise_var)) {
+        why <- "no ea_noise_var was given"
+      } else if (missing(sub_domains) || is.null(sub_domains) || anyDuplicated(as.character(smp_data[[sub_domains]]))) {
+        why <- "sub_domains is not the EA (one sample row per sub-domain)"
+      } else {
+        chk <- tryCatch(.xgb_check_sim(bootstrap_type, benchmark, configs, transformation, interval_scale, boot_estimates,
+                                       area_pool, sub_pool, area_deflate, sub_deflate, pool_tune, mdn_explicit, gb),
+                        error = function(e) conditionMessage(e))
+        if (is.character(chk)) why <- sub("^bootstrap_method = \"simulation\" ", "the call does not fit it: it ", chk)
+      }
+      if (!is.null(why)) {
+        message("xgb(): the default simulation intervals need the EA term, but ", why,
+                ". Using the out-of-fold residual bootstrap instead", if (!is.null(ea_noise_var) || !is.null(psu)) ", without ea_noise_var and psu",
+                ". Set bootstrap_method to choose explicitly.")
+        bootstrap_method <- "povmap"; ea_noise_var <- NULL; psu <- NULL
+      }
+    }
+  }
   if (bootstrap_method == "mdn") {
     .xgb_check_mdn(bootstrap_type, benchmark, configs, transformation, interval_scale, boot_estimates,
                    area_pool, sub_pool, area_deflate, sub_deflate, pool_tune, mdn_explicit)
