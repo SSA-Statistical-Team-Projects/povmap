@@ -178,7 +178,10 @@ Defaults to \code{NULL}.}
 \item{pop_weights}{a character string containing the name of a variable that
 indicates population weights in the populatation data. If a character string
 is provided weighted indicators are estimated using population weights.
-The variable has to be numeric. Defaults to \code{NULL}.}
+The variable has to be numeric and non-negative. A household with weight zero is
+simulated like any other but does not count in the indicators, so an indicator can
+be restricted to a subset of the census without changing the random draws.
+Defaults to \code{NULL}.}
 
 \item{MSE_pop_weights}{a character string containing the name of a variable 
 that indicates population weights to be used for MSE estimation. When constructing 

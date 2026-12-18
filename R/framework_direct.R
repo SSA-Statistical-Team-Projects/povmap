@@ -202,6 +202,8 @@ wtd.quantile <- function(x, weights = NULL, probs = NULL) {
   if (is.null(weights)) {
     rw <- seq_len(n) / n
   } else {
+    ## A domain whose weights are all zero has no quantiles (ebp allows zero population weights).
+    if (!(sum(weights) > 0)) return(rep(NA_real_, length(probs)))
     rw <- cumsum(weights) / sum(weights)
   }
   q <- vapply(probs, function(p) {

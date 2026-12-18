@@ -401,3 +401,34 @@ test_that("semi-parametric gate: unweighted draws, centering and rescaling with 
   set.seed(4243); ref_w <- e7_reference(f, dat$pop, smp, thr, R, centring = "weighted")
   expect_gt(max(abs(ref_w$Head_Count - ref$Head_Count)), 5e-4)
 })
+
+## Zero population weights --------------------------------------------------------------------------------------
+
+test_that("zero population weights are allowed, negative ones are refused, and all-zero domains warn", {
+  pop <- dat$pop
+  set.seed(5); pop$pw <- rbinom(nrow(pop), 1, 0.7) * runif(nrow(pop), 1, 2)
+  run <- function(p, ...) {
+    out <- NULL
+    utils::capture.output(out <- suppressMessages(ebp(
+      fixed = y ~ x1 + x2, pop_data = p, pop_domains = "dom", smp_data = dat$smp, smp_domains = "dom",
+      weights = "w", weights_type = "gls", transformation = "log", L = 10, threshold = 2.5, seed = 7,
+      pop_weights = "pw", ...)))
+    out
+  }
+  r <- run(pop, MSE = TRUE, B = 3)
+  expect_true(all(is.finite(as.matrix(r$ind[, -1]))))
+  expect_true(all(is.finite(as.matrix(r$MSE[, -1]))))
+  r2 <- run(pop, MSE = TRUE, household_errors = "empirical", uncertainty = "simulation",
+            insample_area_effects = "hold")
+  expect_true(all(is.finite(r2$ind$Head_Count)))
+  ## Zero-weight households are simulated (same draws) but not counted: the same call with their weights at 1e-300
+  ## gives the same head counts.
+  pt <- pop; pt$pw[pt$pw == 0] <- 1e-300
+  r3 <- run(pt, MSE = TRUE, household_errors = "empirical", uncertainty = "simulation",
+            insample_area_effects = "hold")
+  expect_equal(r3$ind$Head_Count, r2$ind$Head_Count, tolerance = 1e-12)
+  pz <- pop; pz$pw[pz$dom == 1] <- 0
+  expect_warning(run(pz), "only zero weights")
+  pn <- pop; pn$pw[1] <- -1
+  expect_error(run(pn), "Negative weights")
+})

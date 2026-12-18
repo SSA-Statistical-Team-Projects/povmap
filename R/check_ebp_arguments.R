@@ -535,11 +535,22 @@ fw_check1 <- function(pop_data, mod_vars, pop_domains, pop_subdomains=pop_subdom
     }
   }
   if (is.character(pop_weights)) {
-    if (!all(pop_data[[pop_weights]] > 0)) {
+    ## Zero weights are allowed: such a household is simulated like any other but does not count in the indicators.
+    ## This is how an aggregation over a subset of the census (for example households with observed income) is set
+    ## up without changing the census, and so without changing the random draws.
+    if (!all(pop_data[[pop_weights]] >= 0, na.rm = TRUE)) {
       stop(strwrap(prefix = " ", initial = "",
-                   paste0("Negative or zero weights are included in ",
-                          pop_weights, " Please remove obersvations with weight
-                          values less than or equal to zero.")))
+                   paste0("Negative weights are included in ",
+                          pop_weights, ". Please remove observations with weight
+                          values less than zero.")))
+    }
+    if (all(pop_data[[pop_weights]] == 0, na.rm = TRUE)) {
+      stop(paste0("All weights in ", pop_weights, " are zero."))
+    }
+    wsum <- tapply(pop_data[[pop_weights]], pop_data[[pop_domains]], sum, na.rm = TRUE)
+    if (any(wsum == 0, na.rm = TRUE)) {
+      warning(sum(wsum == 0, na.rm = TRUE), " domain(s) have only zero weights in ", pop_weights,
+              ". Their indicators are not defined and are returned as NaN.", call. = FALSE)
     }
   }
 
