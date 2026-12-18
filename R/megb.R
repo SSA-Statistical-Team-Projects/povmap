@@ -637,6 +637,7 @@ megb <- function(fixed,
     stop("n_bag must be a whole number of at least 1.")
   n_bag <- as.integer(n_bag)
   .require_fastmegb()
+  .check_fastmegb_build()
   gbm_engine <- .megb_resolve_engine(gbm_engine,
                                      explicit = !missing(gbm_engine) || !is.null(getOption("megb.gbm_engine")))
   if (!.megb_fm_engine(gbm_engine)) {

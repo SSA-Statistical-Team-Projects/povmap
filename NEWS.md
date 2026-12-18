@@ -1,3 +1,9 @@
+# povmap 1.0.8.9022 (development): megb() needs the final fastmegb
+
+* `megb()` now stops when the installed fastmegb predates worldbank/fastmegb 4c87687 (16 Dec 2026), the build that `megb()`'s defaults are set for. That build's tuner searches over the outer folds by default. Every fastmegb build so far is numbered 0.1.0, so `fastmegb (>= 0.1.0)` in DESCRIPTION cannot tell them apart, and the check reads the default of `megb_tune()`'s `search` instead. Before, an older build ran without a message and tuned by successive halving, and builds from before 15 Dec fitted with xgboost. This includes the opt-in folds build e3f6b31, whose default search is still halving.
+* fastmegb now lives at github.com/worldbank/fastmegb. `Remotes` in DESCRIPTION and the install message point there instead of davidn10/megb.
+* Results with the final fastmegb are unchanged.
+
 # povmap 1.0.8.9021 (development): xgb() bags 5 boosters by default, and the paper's intervals as an option
 
 ## Labeled area draw weights

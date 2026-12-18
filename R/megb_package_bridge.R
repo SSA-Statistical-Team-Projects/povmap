@@ -12,7 +12,24 @@
 .require_fastmegb <- function() {
   if (!requireNamespace("fastmegb", quietly = TRUE)) {
     stop(paste0("megb() needs the fastmegb package, which is not installed. ",
-                "Install it with remotes::install_github(\"davidn10/megb\")."),
+                "Install it with remotes::install_github(\"worldbank/fastmegb\")."),
+         call. = FALSE)
+  }
+  invisible(TRUE)
+}
+
+# megb() stops on a fastmegb build older than the one its defaults are set for,
+# worldbank/fastmegb 4c87687 (16 Dec 2026), whose megb_tune() searches over the
+# outer folds by default. Every build so far is numbered 0.1.0, so the version
+# cannot tell them apart. The default of megb_tune()'s search can: it is
+# "halving" in earlier builds, including the opt-in folds build e3f6b31.
+.check_fastmegb_build <- function() {
+  search <- formals(fastmegb::megb_tune)$search
+  if (!any(grepl("\"folds\"", deparse(search), fixed = TRUE))) {
+    stop(paste0("megb() needs fastmegb from 16 Dec 2026 or later (worldbank/fastmegb ",
+                "4c87687), whose tuner searches over the outer folds by default. ",
+                "The fastmegb installed at ", dirname(getNamespaceInfo("fastmegb", "path")),
+                " is older. Reinstall it with remotes::install_github(\"worldbank/fastmegb\")."),
          call. = FALSE)
   }
   invisible(TRUE)
