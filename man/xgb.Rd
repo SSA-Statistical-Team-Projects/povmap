@@ -577,7 +577,10 @@ interval. Diagnostics are in \code{sim_diag}. It is for transformations \code{"n
 \code{gbm_engine = "xgboost"} and no early stopping, benchmarking or \code{configs}. It takes about 15 leaf refreshes per
 replication. In a synthetic test (16 samples, 80 areas, EA-level rows with EA noise) its 95 percent intervals with
 \code{ea_noise_var} covered 93 percent of sampled and 94 percent of unsampled areas, against 99.8 and 96.6 percent for
-the out-of-fold default, and were half as wide in sampled areas.}
+the out-of-fold default, and were half as wide in sampled areas.
+In the Malawi simulation (30 samples per design, EA layout) its sampled-TA coverage was 92 to 96 percent,
+but it under-covered unsampled TAs (86 and 88 percent), so read unsampled intervals with care. The EA term needs
+\code{sub_domains} to be the EA, with one census row per EA.}
 
 \item{draw_weights}{with \code{bootstrap_method = "mdn"}, the name of a column of \code{smp_data} whose
 values set the draw probabilities of the residual pools. The paper uses the design weight times the
