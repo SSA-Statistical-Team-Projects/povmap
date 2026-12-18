@@ -70,10 +70,13 @@ xgb(
   early_stopping_rounds = NULL,
   cv_nfold = 10L,
   extra_trees = TRUE,
-  bootstrap_method = c("povmap", "mdn"),
+  bootstrap_method = c("povmap", "mdn", "simulation"),
   draw_weights = NULL,
   area_draw_weight = c("population", "mdn_legacy"),
   draw_households = NULL,
+  ea_noise_var = NULL,
+  psu = NULL,
+  sim_folds = 10L,
   ...
 )
 }
@@ -560,7 +563,24 @@ population-weighted mean of the back-transformed cell predictions, without smear
 \code{center_residuals}, \code{interval_method} and the deflation arguments do not apply. The
 pools are returned in \code{mdn_pools}. In a synthetic test (16 samples, arcsin rate) the
 95 percent intervals covered the truth in 99.4 percent of sampled and 96.9 percent of unsampled
-domains. \code{"povmap"} with \code{area_pool = "in_sample"} covered 63 and 48 percent.}
+domains. \code{"povmap"} with \code{area_pool = "in_sample"} covered 63 and 48 percent.
+\code{"simulation"} is an opt-in alternative to both. It draws the area means themselves, given the sample. Each
+replication resamples the sample's PSUs (rows, without \code{psu}) within each domain and refreshes the leaf values of
+the boosters on the resample, keeping the trees' shapes. A sampled domain's model part comes from a fold booster that
+held its domain out (\code{sim_folds} domain folds). An unsampled domain's comes from the point fit's boosters. The
+variance components are estimated on a resample of whole domains, from the out-of-fold residuals. A sampled domain's
+effect is then drawn given its residuals, and an unsampled domain's from \eqn{N(0, \sigma_u^2)}. With
+\code{ea_noise_var} every census cell also gets an EA error with variance \eqn{\sigma_a^2}, as in the J3 bootstrap of
+\code{megb()}, and a sampled cell's is drawn given its own residual. \code{Mean} is \code{xgb()}'s point estimate,
+\code{var} is the mean squared deviation of the \code{B} draws from it, and the interval is the draws' percentile
+interval. Diagnostics are in \code{sim_diag}. It is for transformations \code{"no"} and \code{"arcsin"}, with
+\code{gbm_engine = "xgboost"} and no early stopping, benchmarking or \code{configs}. It takes about 15 leaf refreshes per
+replication. In a synthetic test (16 samples, 80 areas, EA-level rows with EA noise) its 95 percent intervals with
+\code{ea_noise_var} covered 93 percent of sampled and 94 percent of unsampled areas, against 99.8 and 96.6 percent for
+the out-of-fold default, and were half as wide in sampled areas.
+In the Malawi simulation (30 samples per design, EA layout) its sampled-TA coverage was 92 to 96 percent,
+but it under-covered unsampled TAs (86 and 88 percent), so read unsampled intervals with care. The EA term needs
+\code{sub_domains} to be the EA, with one census row per EA.}
 
 \item{draw_weights}{with \code{bootstrap_method = "mdn"}, the name of a column of \code{smp_data} whose
 values set the draw probabilities of the residual pools. The paper uses the design weight times the
@@ -581,6 +601,12 @@ proportion to \eqn{w_j h_j}.}
 \item{draw_households}{with \code{area_draw_weight = "mdn_legacy"}, the name of a column of
 \code{smp_data} with the number of sampled households \eqn{h_j} in the row's EA. The design weight
 \eqn{w_j} is taken as the row's \code{draw_weights} divided by \eqn{h_j}.}
+
+\item{ea_noise_var}{with \code{bootstrap_method = "simulation"}, the sampling-noise variance \eqn{s_j^2} of each sample row's transformed outcome, as the name of a column of \code{smp_data} or one number. It turns on the EA term, which needs one sample row per census cell (\code{sub_domains} are EAs). \code{NULL} (the default) draws no EA term.}
+
+\item{psu}{with \code{bootstrap_method = "simulation"}, the name of a column of \code{smp_data} with PSU ids. Rows that share a PSU within a domain are resampled together. \code{NULL} (the default) resamples rows.}
+
+\item{sim_folds}{with \code{bootstrap_method = "simulation"}, the number of domain folds for the boosters that give the sampled domains' model part and the out-of-fold residuals. Defaults to 10.}
 
 \item{...}{additional parameters to be passed to \code{xgboost}.}
 
