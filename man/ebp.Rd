@@ -47,6 +47,7 @@ ebp(
   gls_error_var = "henderson",
   gls_negative_var = "truncate",
   household_errors = "normal",
+  household_error_draws = "equal",
   area_effects = "normal",
   max_components = 2,
   draw_coefficients = NULL,
@@ -298,9 +299,21 @@ either way. Refused with any other \code{weights_type}.}
 
 \item{household_errors}{a character string, \code{"normal"} or \code{"empirical"}.
 Empirical household errors are drawn from the GLS residuals, centered within each
-area by the weighted area mean and rescaled to the Henderson III unit variance.
+area and rescaled to the Henderson III unit variance, both under the draw
+probabilities set by \code{household_error_draws}.
 Defaults to \code{"normal"}. Options other than the defaults need
 \code{weights_type = "gls"}, a one-fold model and \code{L > 0}.}
+
+\item{household_error_draws}{a character string, \code{"equal"} or \code{"weighted"}.
+It sets the probabilities with which empirical household errors are drawn from the
+residual pool. The pool is centered within each area and rescaled to the unit variance
+under the same probabilities, so the drawn errors have mean zero and the Henderson III
+variance. With \code{"equal"} every sampled household is drawn with equal probability
+and the pool is centered on unweighted area means, as in Stata's \code{sae}. With
+\code{"weighted"} households are drawn in proportion to the survey weights used in the
+fit (rescaled to mean one within each area when \code{rescale_weights = TRUE}), and the
+pool is centered on weighted area means. It has an effect only when
+\code{household_errors = "empirical"}. Defaults to \code{"equal"}.}
 
 \item{area_effects}{a character string, \code{"normal"} or \code{"mixture"}.
 The mixture is fitted to the weighted area-mean residuals, with each area's

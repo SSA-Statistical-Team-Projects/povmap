@@ -207,9 +207,20 @@
 #' either way. Refused with any other \code{weights_type}.
 #' @param household_errors a character string, \code{"normal"} or \code{"empirical"}.
 #' Empirical household errors are drawn from the GLS residuals, centered within each
-#' area by the weighted area mean and rescaled to the Henderson III unit variance.
+#' area and rescaled to the Henderson III unit variance, both under the draw
+#' probabilities set by \code{household_error_draws}.
 #' Defaults to \code{"normal"}. Options other than the defaults need
 #' \code{weights_type = "gls"}, a one-fold model and \code{L > 0}.
+#' @param household_error_draws a character string, \code{"equal"} or \code{"weighted"}.
+#' It sets the probabilities with which empirical household errors are drawn from the
+#' residual pool. The pool is centered within each area and rescaled to the unit variance
+#' under the same probabilities, so the drawn errors have mean zero and the Henderson III
+#' variance. With \code{"equal"} every sampled household is drawn with equal probability
+#' and the pool is centered on unweighted area means, as in Stata's \code{sae}. With
+#' \code{"weighted"} households are drawn in proportion to the survey weights used in the
+#' fit (rescaled to mean one within each area when \code{rescale_weights = TRUE}), and the
+#' pool is centered on weighted area means. It has an effect only when
+#' \code{household_errors = "empirical"}. Defaults to \code{"equal"}.
 #' @param area_effects a character string, \code{"normal"} or \code{"mixture"}.
 #' The mixture is fitted to the weighted area-mean residuals, with each area's
 #' sampling noise treated as known, and is constrained to mean zero and total
@@ -458,6 +469,7 @@ ebp <- function(fixed,
                 gls_error_var = "henderson",
                 gls_negative_var = "truncate",
                 household_errors = "normal",
+                household_error_draws = "equal",
                 area_effects = "normal",
                 max_components = 2,
                 draw_coefficients = NULL,
@@ -514,7 +526,8 @@ ebp <- function(fixed,
     household_errors = household_errors, area_effects = area_effects,
     max_components = max_components, draw_coefficients = draw_coefficients,
     draw_variance_components = draw_variance_components, uncertainty = uncertainty,
-    insample_area_effects = insample_area_effects, weights_type = weights_type, L = L, MSE = MSE, boot_type = boot_type,
+    insample_area_effects = insample_area_effects, household_error_draws = household_error_draws,
+    weights_type = weights_type, L = L, MSE = MSE, boot_type = boot_type,
     smp_subdomains = smp_subdomains, pop_subdomains = pop_subdomains,
     MSE_pop_weights = MSE_pop_weights, data.table = data.table, benchmark = benchmark
   )
@@ -736,7 +749,7 @@ ebp <- function(fixed,
       successful_bootstraps = NULL,
       error_options = ebp_opts[c("household_errors", "area_effects", "max_components",
                                  "draw_coefficients", "draw_variance_components", "uncertainty",
-                                 "insample_area_effects")]
+                                 "insample_area_effects", "household_error_draws")]
     )
     if (!is.null(framework$ea_term))
       ebp_out$ea_term <- framework$ea_term[c("sigma_a2", "source", "sigma_u2_ea_fit", "n_ea_pop", "n_sampled_ea_matched")]
@@ -777,7 +790,7 @@ ebp <- function(fixed,
       successful_bootstraps = NULL,
       error_options = ebp_opts[c("household_errors", "area_effects", "max_components",
                                  "draw_coefficients", "draw_variance_components", "uncertainty",
-                                 "insample_area_effects")]
+                                 "insample_area_effects", "household_error_draws")]
     )
   }
 

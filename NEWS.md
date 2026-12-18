@@ -1,3 +1,12 @@
+# povmap 1.0.8.9022 (development): ebp's empirical household errors are centered under the probabilities they are drawn with
+
+* **Fix and default change.** Under `household_errors = "empirical"` the residual pool was centered on survey-weighted area means and rescaled by its weighted mean square, but it was drawn with equal probability. Under equal-probability draws the pool's mean is then not zero. Every simulated income was shifted, which biased poverty rates (about -1 point in the SAE paper's MEX2020 cell). The pool is now centered and rescaled under the same probabilities as the draws.
+* New `ebp()` argument `household_error_draws`, `"equal"` (default) or `"weighted"`. With `"equal"` households are drawn with equal probability, and the pool is centered on unweighted area means and rescaled by its unweighted mean square, as Stata's `sae` and the paper's semi-parametric estimator do. With `"weighted"` households are drawn in proportion to the fitted survey weights, and the pool is centered on weighted area means and rescaled by its weighted mean square. Either way the drawn errors have mean zero and the Henderson III variance. The bootstrap and the variance component draws use the same probabilities.
+* Empirical household errors are now drawn after the area effects in each Monte Carlo population, the order of the paper's loop. Results under `household_errors = "empirical"` change, beyond the centering, by Monte Carlo noise. Results under normal household errors are unchanged.
+* In-sample area effects are still recomputed from each coefficient draw by default.
+* New `ebp()` argument `insample_area_effects`, `"recompute"` (default) or `"hold"`, from fork PR 11. With `"hold"` a coefficient draw shifts only the fixed part X beta of the census predictions, and the in-sample area-effect means stay at their fitted values, as in the paper's `ell_core.R` and `ell_core_e7.R`. It has no effect without `draw_coefficients = TRUE`.
+* **Check.** With draws, centering and rescaling unweighted and the area effects held, `ebp(household_errors = "empirical", uncertainty = "simulation", draw_coefficients = TRUE, insample_area_effects = "hold")` reproduces the loop of `ell_core_e7.R` on synthetic data to 1e-12, given the same seed and the N_pop normals that loop draws and discards. Recomputed area effects, weighted draws, or weighted centering each miss it by more than 0.0005.
+
 # povmap 1.0.8.9021 (development): xgb() bags 5 boosters by default, and the paper's intervals as an option
 
 ## Labeled area draw weights
