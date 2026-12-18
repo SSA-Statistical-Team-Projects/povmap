@@ -1,7 +1,9 @@
 # xgb() engine options shared with megb(): gbm_engine, n_bag, early_stopping_rounds, cv_nfold, extra_trees.
 #
-# The defaults fit the single xgboost booster of earlier versions. Bit-identity of the whole estimates object against
-# dev e544eeb was checked outside the suite (11 calls: default, benchmark with perturbation, transformed interval
+# From 1.0.8.9014 the default is n_bag = 5 (xgboost). setup-xgb-engine.R sets
+# options(xgb.gbm_engine = "xgboost", xgb.n_bag = 1) for the suite, which gives the single xgboost booster of earlier
+# versions. Bit-identity of the whole estimates object against dev e544eeb (and of the xgboost settings against
+# d6f4fbd) was checked outside the suite (11 calls: default, benchmark with perturbation, transformed interval
 # scale, case bootstrap, configs, out-of-fold pools with deflation, no transformation, log, no bootstrap, cpus = 2).
 # Here the default call is checked against an explicit default call, and the options are checked to run and behave.
 
@@ -29,6 +31,21 @@ test_that("explicit default engine arguments reproduce the plain call and add no
   expect_identical(strip(e1), strip(e0))
   expect_true(inherits(e0$model, "xgb.Booster"))
   expect_null(e0$gbm_engine); expect_null(e0$bag_models)
+})
+
+test_that("the defaults are xgboost with n_bag = 5", {
+  expect_identical(formals(povmap::xgb)$gbm_engine, quote(getOption("xgb.gbm_engine", "xgboost")))
+  expect_identical(formals(povmap::xgb)$n_bag, quote(getOption("xgb.n_bag", 5L)))
+  skip_if_not_installed("xgboost")
+  d <- make_pool_data()
+  withr::local_options(xgb.gbm_engine = NULL, xgb.n_bag = NULL)
+  e <- eng_fit(d)
+  expect_true(inherits(e$model, "xgb.Booster"))
+  expect_length(e$bag_models, 5L)
+  expect_identical(strip(e), strip(eng_fit(d, gbm_engine = "xgboost", n_bag = 5)))
+  ## LightGBM from the option falls back to xgboost only when lightgbm is missing; the argument never does
+  expect_identical(povmap:::.xgb_resolve_engine("lightgbm", explicit = TRUE), "lightgbm")
+  expect_identical(povmap:::.xgb_resolve_engine("xgboost", explicit = FALSE), "xgboost")
 })
 
 test_that("the options xgb.gbm_engine and xgb.n_bag set the defaults", {

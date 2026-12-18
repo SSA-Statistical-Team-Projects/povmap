@@ -315,8 +315,9 @@ ht_var_weighted_mean <- function(y, w, g) {
 #' @return An object of class \code{xgb}, \code{emdi}, which includes point estimates,
 #' uncertainty, and confidence intervals at the domain level, along with details regarding
 #' the \code{xgb} model. \code{model} is the fitted booster, the first one when
-#' \code{n_bag > 1}. When \code{gbm_engine}, \code{n_bag} or \code{early_stopping_rounds} differ
-#' from their defaults the result also contains \code{gbm_engine}, \code{gb} (the engine
+#' \code{n_bag > 1}. Unless the fit is a single xgboost booster with fixed rounds
+#' (\code{gbm_engine = "xgboost"}, \code{n_bag = 1}, \code{early_stopping_rounds = NULL}), the
+#' result also contains \code{gbm_engine}, \code{gb} (the engine
 #' settings), \code{bag_models} (all boosters of the point fit) and \code{bag_rounds} (their
 #' numbers of rounds). Various generic functions such as \code{summary}, \code{estimators}
 #' and \code{map_plot} are applicable to a model of the class \code{xgb}.
@@ -569,18 +570,28 @@ ht_var_weighted_mean <- function(y, w, g) {
 #' @param gbm_engine the boosting library, \code{"xgboost"} (the default) or \code{"lightgbm"}.
 #'   The default is read from \code{getOption("xgb.gbm_engine", "xgboost")}. With
 #'   \code{"lightgbm"} the boosters are fitted as in \code{\link{megb}()}, whose default engine it
-#'   is, so that \code{xgb()} and \code{megb()} can differ by the random effect alone. The
-#'   hyperparameters keep xgboost's names. Depth d allows up to 2^d leaves,
+#'   is. The hyperparameters keep xgboost's names and their defaults are unchanged. Depth d allows up to 2^d leaves,
 #'   \code{min_child_weight} is the minimum sum of weights in a leaf (LightGBM's own minimum of 20
 #'   rows per leaf is turned off), a covariate bin needs one row, and \code{eta}, \code{lambda},
 #'   \code{alpha}, \code{gamma}, \code{subsample}, \code{colsample_bytree} and
 #'   \code{max_delta_step} map to their LightGBM counterparts. LightGBM samples columns per tree and
 #'   per node only, so \code{colsample_bylevel} times \code{colsample_bynode} becomes its per-node
 #'   fraction. A parameter in \code{...} that LightGBM has no counterpart for stops the call, and
-#'   \code{lgb_<name>} sets LightGBM's \code{<name>} directly. Needs the lightgbm package. The
-#'   option \code{pool_tune} needs the xgboost engine.
+#'   \code{lgb_<name>} sets LightGBM's \code{<name>} directly. When the lightgbm package is not
+#'   installed and LightGBM comes from the option rather than the argument, \code{xgb()} uses xgboost with a message.
+#'   Hyperparameters tuned with \code{\link{xgb_tune}()}, which fits xgboost, are not tuned for
+#'   LightGBM, and \code{pool_tune} needs \code{gbm_engine = "xgboost"} and \code{n_bag = 1}.
+#'   In tests against the truth (20 eusilcA samples, 30 synthetic samples) LightGBM with 5 boosters and
+#'   \code{extra_trees = TRUE}, which helps \code{megb()}, made \code{xgb()} less accurate:
+#'   the RMSE of domain means rose by 1.75 points on eusilcA and 0.48 points on synthetic data, mostly in
+#'   sampled domains. Without a random effect the random thresholds underfit the domain-level signal.
+#'   LightGBM with \code{extra_trees = FALSE} was about as accurate as xgboost.
 #' @param n_bag number of boosters whose predictions are averaged (bagging). Defaults to
-#'   \code{getOption("xgb.n_bag", 1L)}, a single booster as in earlier versions. Each booster
+#'   \code{getOption("xgb.n_bag", 5L)}, as in \code{megb()}. It was 1 (a single booster) before
+#'   povmap 1.0.8.9014, and \code{n_bag = 1} gives the results of earlier versions exactly. In the
+#'   tests against the truth described under \code{gbm_engine}, 5 xgboost boosters lowered the
+#'   RMSE of domain means by 0.34 points on eusilcA (SE 0.05) and 0.11 points on synthetic data
+#'   (SE 0.03), in sampled and unsampled domains. Each booster
 #'   continues R's random-number stream, so it gets its own seed and, with
 #'   \code{early_stopping_rounds}, its own folds. This is the bagging of \code{megb()}, where it
 #'   averages runs that differ in their random cross-validation folds. With xgboost and fixed
@@ -602,6 +613,45 @@ ht_var_weighted_mean <- function(y, w, g) {
 #' @param extra_trees logical. With \code{gbm_engine = "lightgbm"}, \code{TRUE} (the default, as in
 #'   \code{megb()}) draws each split threshold at random (extremely randomized trees, Geurts et
 #'   al. 2006). Ignored by xgboost, which has no such option.
+#' @param bootstrap_method \code{"povmap"} (the default) is the residual bootstrap described above.
+#'   \code{"mdn"} is the residual bootstrap of Merfeld, Dang and Newhouse (2025), as in the replication
+#'   script \code{xgbootstrap_weightedbs.R} of their REStat package. It is opt-in, for transformations
+#'   \code{"no"} and \code{"arcsin"}, without benchmarking or \code{configs}. It differs in five ways.
+#'   (1) The area residual of a sampled domain is its direct estimate (the survey-weighted mean of the
+#'   transformed outcome) minus the population-weighted mean of the predictions over all of the domain's
+#'   census cells. Under \code{"povmap"} it is the mean residual of the sampled cells, which the
+#'   boosters fit closely, so the intervals are narrower. (2) The sub-area residual is the sub-area's
+#'   direct estimate minus its prediction, not demeaned within the domain. (3) Both pools are drawn with
+#'   probability proportional to the summed \code{draw_weights} of the sub-area and of the domain, and
+#'   are centred on their mean under those probabilities. \code{weightedBS = FALSE} draws with equal
+#'   probabilities instead. (4) Nothing is refitted. Each replicate adds a sub-area draw to every
+#'   census cell's prediction and an area draw to every domain. (5) The interval is the percentile
+#'   interval of the replicates. With \code{"arcsin"} the predictions are clamped to \eqn{[0, \pi/2]}, the
+#'   replicates are back-transformed cell by cell and aggregated, and the interval is shifted by the point
+#'   estimate minus the replicates' mean and cut to \eqn{[0, 1]}. The point estimate \code{Mean} is then the
+#'   population-weighted mean of the back-transformed cell predictions, without smearing, as in the paper.
+#'   \code{var} holds the variance of the replicates. \code{area_pool}, \code{sub_pool},
+#'   \code{center_residuals}, \code{interval_method} and the deflation arguments do not apply. The
+#'   pools are returned in \code{mdn_pools}. In a synthetic test (16 samples, arcsin rate) the
+#'   95 percent intervals covered the truth in 99.4 percent of sampled and 96.9 percent of unsampled
+#'   domains. \code{"povmap"} with \code{area_pool = "in_sample"} covered 63 and 48 percent.
+#' @param draw_weights with \code{bootstrap_method = "mdn"}, the name of a column of \code{smp_data} whose
+#'   values set the draw probabilities of the residual pools. The paper uses the design weight times the
+#'   number of sampled households in the sample row. \code{NULL} (the default) uses \code{smp_weights}.
+#' @param area_draw_weight how the area residuals are weighted when they are drawn with sampling weights
+#'   (\code{weightedBS = TRUE}). It has no effect under \code{weightedBS = FALSE}. Write \eqn{w_j} for the
+#'   per-household design weight of sampled EA \eqn{j} in area \eqn{a} and \eqn{h_j} for its sampled
+#'   households, so that the row's draw weight is \eqn{w_j h_j}, the EA's estimated population.
+#'   \code{"population"} (the default, and what earlier versions did) draws area \eqn{a} with probability
+#'   proportional to \eqn{\sum_{j \in a} w_j h_j}, its estimated population. This is the recommended choice.
+#'   \code{"mdn_legacy"} draws it with probability proportional to
+#'   \eqn{(\sum_{j \in a} w_j)(\sum_{j \in a} h_j)}, which counts area size twice. It exists only to
+#'   reproduce the intervals of Merfeld, Dang and Newhouse (2025) and is not recommended. It needs
+#'   \code{bootstrap_method = "mdn"} and \code{draw_households}. Sub-area residuals are always drawn in
+#'   proportion to \eqn{w_j h_j}.
+#' @param draw_households with \code{area_draw_weight = "mdn_legacy"}, the name of a column of
+#'   \code{smp_data} with the number of sampled households \eqn{h_j} in the row's EA. The design weight
+#'   \eqn{w_j} is taken as the row's \code{draw_weights} divided by \eqn{h_j}.
 #' @section Out-of-fold residual pools, usage:
 #' \preformatted{
 #' tune <- xgb_tune(fixed, smp_data, smp_weights = "wt", domains = "dom",
@@ -723,14 +773,22 @@ xgb <- function(fixed,
                 impute_single_ea = TRUE,
                 deflate_from = c("outcomes", "residuals"),
                 gbm_engine = getOption("xgb.gbm_engine", "xgboost"),
-                n_bag = getOption("xgb.n_bag", 1L),
+                n_bag = getOption("xgb.n_bag", 5L),
                 early_stopping_rounds = NULL,
                 cv_nfold = 10L,
                 extra_trees = TRUE,
+                bootstrap_method = c("povmap", "mdn"),
+                draw_weights = NULL,
+                area_draw_weight = c("population", "mdn_legacy"),
+                draw_households = NULL,
                 ...){
 
   #1. Initialize
+  ## which pool and draw arguments were given (before any of them is reassigned), for bootstrap_method = "mdn"
+  mdn_explicit <- c(area_pool = !missing(area_pool), sub_pool = !missing(sub_pool))
+  mdn_weighted_draws <- missing(weightedBS) || isTRUE(weightedBS)
   .assert_xgb_version()
+  gbm_engine <- .xgb_resolve_engine(gbm_engine, explicit = !missing(gbm_engine))
   gb <- .xgb_check_gb(gbm_engine, n_bag, early_stopping_rounds, cv_nfold, extra_trees)
   if (!is.null(pool_tune) && !.xgb_gb_plain(gb))
     stop("pool_tune reuses xgboost fits with a fixed number of rounds, so it needs gbm_engine = \"xgboost\", ",
@@ -741,6 +799,29 @@ xgb <- function(fixed,
   area_pool <- match.arg(area_pool)
   sub_pool <- match.arg(sub_pool)
   deflate_from <- match.arg(deflate_from)
+  bootstrap_method <- match.arg(bootstrap_method)
+  if (bootstrap_method == "mdn") {
+    .xgb_check_mdn(bootstrap_type, benchmark, configs, transformation, interval_scale, boot_estimates,
+                   area_pool, sub_pool, area_deflate, sub_deflate, pool_tune, mdn_explicit)
+    ## the paper builds its own pools after the fit: no out-of-fold pool fits
+    area_pool <- "in_sample"; sub_pool <- "in_sample"
+    if (!is.null(draw_weights) && (!is.character(draw_weights) || length(draw_weights) != 1L || !draw_weights %in% names(smp_data)))
+      stop("draw_weights must be the name of a column of smp_data.", call. = FALSE)
+    if (!is.null(draw_households) && (!is.character(draw_households) || length(draw_households) != 1L ||
+                                      !draw_households %in% names(smp_data)))
+      stop("draw_households must be the name of a column of smp_data.", call. = FALSE)
+  } else if (!is.null(draw_weights)) {
+    stop("draw_weights is used only with bootstrap_method = \"mdn\".", call. = FALSE)
+  }
+  area_draw_weight <- match.arg(area_draw_weight)
+  if (area_draw_weight == "mdn_legacy") {
+    if (bootstrap_method != "mdn")
+      stop("area_draw_weight = \"mdn_legacy\" is used only with bootstrap_method = \"mdn\".", call. = FALSE)
+    if (is.null(draw_households))
+      stop("area_draw_weight = \"mdn_legacy\" needs draw_households, the column of sampled households.", call. = FALSE)
+  } else if (!is.null(draw_households)) {
+    stop("draw_households is used only with area_draw_weight = \"mdn_legacy\".", call. = FALSE)
+  }
   if (deflate_from == "residuals" && !is.null(area_sampling_var))
     stop("deflate_from = \"residuals\" computes the sampling variance from the residuals; leave area_sampling_var NULL.", call. = FALSE)
   if (!is.logical(area_deflate) || !is.logical(sub_deflate) || length(area_deflate) != 1L || length(sub_deflate) != 1L)
@@ -1068,7 +1149,7 @@ xgb <- function(fixed,
     bm_perturbations <- NULL
   }
 
-  if (bootstrap==T) {
+  if (bootstrap==T && bootstrap_method == "povmap") {
 
     if (center_residuals==T) {
       resid_sub_domains <- resid_sub_domains-weighted.mean(resid_sub_domains,w=pop_subarea_d)
@@ -1569,7 +1650,47 @@ xgb <- function(fixed,
 
   #sub_domains_direct$hat <- back_transform_outcome(sub_domains_direct$outcome_t-xgb_model$resid_total)
 
-  if (bootstrap==T) {
+  if (bootstrap==T && bootstrap_method == "mdn") {
+    ## the paper's residual bootstrap (Merfeld, Dang and Newhouse 2025), see .xgb_mdn_bootstrap()
+    sp <- xgb_model$sub_predictions
+    dw <- if (is.null(draw_weights)) fwk$smp_weights_vec else as.numeric(fwk$smp_data[[draw_weights]])
+    if (anyNA(dw) || any(dw < 0) || sum(dw) <= 0)
+      stop("draw_weights must be non-negative, without NA, with a positive sum.", call. = FALSE)
+    adw <- NULL
+    if (area_draw_weight == "mdn_legacy") {
+      ## the paper's area weight: (sum of the area's EA design weights) x (the area's sampled households)
+      hh <- as.numeric(fwk$smp_data[[draw_households]])
+      if (anyNA(hh) || any(hh <= 0))
+        stop("draw_households must be positive, without NA.", call. = FALSE)
+      g <- as.character(sub_domains_direct$domains)
+      adw <- as.numeric(ave(dw / hh, g, FUN = sum) * ave(hh, g, FUN = sum))
+    }
+    mdn <- .xgb_mdn_bootstrap(
+      pop = data.frame(sub = sp[[fwk$sub_domains]], domain = sp[[fwk$domains]], w = as.numeric(sp[[fwk$pop_weights]]),
+                       hat_t = as.numeric(sp$hat_t)),
+      smp = local({ d <- data.frame(sub = sub_domains_direct[[sub_domains]], domain = sub_domains_direct$domains,
+                                    y_t = transform_outcome(sub_domains_direct$outcome)$y, w = fwk$smp_weights_vec, dw = dw)
+                    if (!is.null(adw)) d$adw <- adw
+                    d }),
+      transformation = transformation, B = B, conf_level = conf_level, weighted_draws = mdn_weighted_draws,
+      domains_out = domains_pred$domains)
+    tb <- mdn$table
+    result <- list(
+      ind = data.frame(Domain = domains_pred$domains, Mean = tb$Mean, Mean_agg = tb$Mean_agg),
+      var = data.frame(Domain = domains_pred$domains, Mean = tb$Var),
+      CI  = data.frame(Domain = domains_pred$domains, Lower = tb$Lower, Upper = tb$Upper),
+      yhat=data.frame(sub_domains_direct[,c(sub_domains,"hat")]),
+      model = xgb_fit,
+      smp_data =  smp_data,
+      out_call = out_call,
+      transformation = transformation,
+      framework = fwk,
+      bootstrap_method = "mdn",
+      mdn_pools = mdn$pools
+    )
+    if (keep_replicates) result$replicates <- list(domains = as.character(domains_pred$domains), B = B,
+                                                   transformation = transformation, estimate = mdn$replicates)
+  } else if (bootstrap==T) {
     # [ORDER] Mean is hat_pc (back-transform per cell, then aggregate), which is the
     # coherent order and matches what the benchmarked path has always used. hat
     # (aggregate on the transformed scale, then back-transform) is retained as
