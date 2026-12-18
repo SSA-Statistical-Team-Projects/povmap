@@ -351,10 +351,15 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
       ea_fit <- NULL; sigma_a2 <- as.numeric(ea_var)
     }
     ea_term <- .megb_ea_setup(sigma_a2, n_pop = nrow(pop_data), pop_ea_id = pop_data$.megb_ea_id, smp_ea_id = smp_data$.megb_ea_id,
-                              pool_sd = ran_obj$area_mm$pool_sd, corrected_bt = corrected_bt, e_smp = e_smp)
+                              pool_sd = ran_obj$area_mm$pool_sd, corrected_bt = corrected_bt, e_smp = e_smp,
+                              pop_ea_m = pop_data$.megb_ea_m)
     .bam$ea_term <- list(sigma_a2 = sigma_a2, source = if (is.null(ea_fit)) "ea_var" else "estimated",
                          sigma_u2_ea_fit = if (is.null(ea_fit)) NA_real_ else ea_fit$sigma_u2,
-                         n_ea_pop = ea_term$n_ea, n_sampled_ea_matched = ea_term$n_matched,
+                         n_ea_pop = if (ea_term$pseudo) sum(ea_term$unit_m) else ea_term$n_ea,
+                         n_sampled_ea_matched = ea_term$n_matched,
+                         n_sampled_ea_unlinked = length(Y) - ea_term$n_matched,
+                         n_units_pop = if (ea_term$pseudo) ea_term$n_ea else NA_integer_,
+                         ea_mode = if (ea_term$pseudo) "pseudo_ea" else "ea_id",
                          lambda_mean = ea_term$lambda)
     if (!(sigma_a2 > 0)) ea_term <- NULL
   }

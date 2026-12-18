@@ -67,8 +67,10 @@
       s2 <- rep(0, n)
     }
     es <- .megb_ea_setup(0, n_pop = nrow(pop_data), pop_ea_id = pop_data$.megb_ea_id,
-                         smp_ea_id = smp_data$.megb_ea_id, pool_sd = 1, corrected_bt = NULL)
+                         smp_ea_id = smp_data$.megb_ea_id, pool_sd = 1, corrected_bt = NULL,
+                         pop_ea_m = pop_data$.megb_ea_m)
     ea <- list(s2 = as.numeric(s2), pop_ea = es$pop_ea, n_ea = es$n_ea, smp_match = es$smp_match,
+               n_matched = es$n_matched, pseudo = es$pseudo, unit_m = es$unit_m, unit_n = es$unit_n,
                fixed = if (is.null(ea_var)) NULL else as.numeric(ea_var))
   }
   list(X_smp = X_smp, X_pop = X_pop, bst = bst, nr = nr,
@@ -142,12 +144,24 @@
   theta <- F + u
   # 4. EA errors
   if (!is.null(S$ea) && sa2 > 0) {
-    a <- stats::rnorm(S$ea$n_ea, sd = sqrt(sa2))
-    m <- if (is.null(S$ea$smp_match)) integer(0) else which(!is.na(S$ea$smp_match))
-    if (length(m)) {
-      lam <- sa2 / (sa2 + S$ea$s2[m])
-      a[S$ea$smp_match[m]] <- lam * (res[m] - mu - u[S$dom_i[m]]) +
-        sqrt(lam * S$ea$s2[m]) * stats::rnorm(length(m))
+    if (isTRUE(S$ea$pseudo)) {
+      # pseudo-EAs (ea_size): each unit's error is the mean of its m_k EA errors, the linked sampled EAs among them
+      z <- stats::rnorm(S$ea$n_ea)
+      a_rows <- numeric(n)
+      m <- if (is.null(S$ea$smp_match)) integer(0) else which(!is.na(S$ea$smp_match))
+      if (length(m)) {
+        lam <- sa2 / (sa2 + S$ea$s2[m])
+        a_rows[m] <- lam * (res[m] - mu - u[S$dom_i[m]]) + sqrt(lam * S$ea$s2[m]) * stats::rnorm(length(m))
+      }
+      a <- .megb_ea_unit_errors(S$ea, sa2, z, a_rows)
+    } else {
+      a <- stats::rnorm(S$ea$n_ea, sd = sqrt(sa2))
+      m <- if (is.null(S$ea$smp_match)) integer(0) else which(!is.na(S$ea$smp_match))
+      if (length(m)) {
+        lam <- sa2 / (sa2 + S$ea$s2[m])
+        a[S$ea$smp_match[m]] <- lam * (res[m] - mu - u[S$dom_i[m]]) +
+          sqrt(lam * S$ea$s2[m]) * stats::rnorm(length(m))
+      }
     }
     theta <- theta + .megb_agg_dom(a[S$ea$pop_ea], S$pop_dom_idx, S$pw_pop)
   }

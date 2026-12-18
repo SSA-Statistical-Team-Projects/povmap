@@ -300,6 +300,21 @@
 #'   sample and its truth. Each id may appear in at most one sample row. Without \code{ea_id},
 #'   every population row is its own EA and sampled EAs are drawn independently of the sample.
 #' @param ea_var optional \eqn{\sigma_a^2} on the model scale, used in place of the estimate.
+#' @param ea_size optional size of a census EA, for population data whose rows are units larger
+#'   than EAs (for example Kebeles or wards), with \code{ea_id} naming those units in both data
+#'   sets. Either a single positive number or the name of a column of \code{pop_data} that is
+#'   constant within each unit (for example a different size for urban and rural units). It is
+#'   in the units of \code{pop_weights} (persons when \code{pop_weights} counts persons, rows
+#'   without \code{pop_weights}). Each unit \eqn{k} with population \eqn{N_k} then counts as
+#'   \eqn{m_k = \max(1, \mathrm{round}(N_k / \mathrm{ea\_size}))} equal EAs, raised to the
+#'   number of sample rows linked to it. Each sample row whose \code{ea_id} is a population unit
+#'   is one of that unit's EAs, so several sample rows may share a unit id. The unit's EA error is
+#'   the mean of its \eqn{m_k} EA errors, so a unit with area share \eqn{s_k} adds
+#'   \eqn{\sigma_a^2 s_k^2 / m_k} to the truth's variance. This equals splitting each unit into
+#'   \eqn{m_k} equal EA rows, without the extra rows. Point estimates do not change. Sample rows
+#'   with no matching unit are drawn independently of the truth, and megb reports their number.
+#'   Without \code{ea_size}, each \code{ea_id} is one EA and may appear in at most one sample row.
+#'   \code{boot_diag$boot_area_var$ea_term} reports the number of units and of EAs.
 #' @param bootstrap_refit one of \code{"leaves_only"} (default),
 #'   \code{"full"}, or \code{"lmm_only"}.
 #'   \code{"leaves_only"} (xgboost only) freezes the tree structure of the
@@ -617,6 +632,7 @@ megb <- function(fixed,
                  ea_noise_var     = NULL,
                  ea_id            = NULL,
                  ea_var           = NULL,
+                 ea_size          = NULL,
                  boot_synthetic = FALSE,
                  ci_scale = c("original", "truncated", "logit"),
                  tune             = getOption("megb.tune", TRUE),
@@ -661,7 +677,7 @@ megb <- function(fixed,
   errors          <- match.arg(errors)
   boot_area_var   <- match.arg(boot_area_var)
   boot_truth      <- match.arg(boot_truth)
-  .megb_check_ea_args(ea_noise_var, ea_id, ea_var, smp_data, pop_data)
+  .megb_check_ea_args(ea_noise_var, ea_id, ea_var, smp_data, pop_data, ea_size)
   # boot_truth = "ea" (the default) needs the sampling noise of each sample row, or sigma_a^2 itself. Without
   # either, the EA-level variance cannot be told apart from that noise, so the bootstrap stays as before.
   if (boot_truth == "ea" && isTRUE(mse) && is.null(ea_noise_var) && is.null(ea_var)) {
@@ -1224,10 +1240,12 @@ megb <- function(fixed,
     # boot_truth = "ea": the rows' noise variances and EA ids travel as columns, like the weights above.
     # EA ids become integer codes, so the bootstrap refits never see a character column.
     if (boot_truth == "ea") {
-      .ea_cols <- .megb_ea_columns(fwk, ea_noise_var, ea_id, nrow(boot_smp_data), nrow(boot_pop_data))
+      .ea_cols <- .megb_ea_columns(fwk, ea_noise_var, ea_id, nrow(boot_smp_data), nrow(boot_pop_data),
+                                   ea_size = ea_size, pop_weights = pop_weights)
       boot_smp_data$.megb_ea_s2 <- .ea_cols$smp_s2
       boot_smp_data$.megb_ea_id <- .ea_cols$smp_id
       boot_pop_data$.megb_ea_id <- .ea_cols$pop_id
+      boot_pop_data$.megb_ea_m  <- .ea_cols$pop_m   # ea_size: the EAs of each row's unit (NULL leaves no column)
     }
     # uncertainty = "simulation": the PSU ids travel as a column too.
     if (!is.null(psu)) {
