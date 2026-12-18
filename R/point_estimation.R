@@ -1050,12 +1050,13 @@ monte_carlo <- function(mixed_model,
     apply(ests_mcmc, c(3), rowMeans)
   )
   colnames(point_estimates) <- c("Domain", framework$indicator_names)
-  ## uncertainty = "simulation": the variance of each indicator across the L populations, as in ELL.
+  ## uncertainty = "simulation": the MSE of each indicator, its variance across the L populations, as in ELL.
+  ## The point estimate is the mean of the same L values, so this variance is the model-based MSE.
   if (opts_on && identical(framework$ebp_opts$uncertainty, "simulation")) {
-    sim_var <- data.frame(Domain = unique(pop_domains_vec_tmp),
+    sim_mse <- data.frame(Domain = unique(pop_domains_vec_tmp),
                           apply(ests_mcmc, c(3), function(m) apply(m, 1, stats::var)))
-    colnames(sim_var) <- c("Domain", framework$indicator_names)
-    attr(point_estimates, "simulation_var") <- sim_var
+    colnames(sim_mse) <- c("Domain", framework$indicator_names)
+    attr(point_estimates, "simulation_mse") <- sim_mse
   }
   return(point_estimates)
 } # End Monte-Carlo

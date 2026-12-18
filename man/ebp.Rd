@@ -329,10 +329,12 @@ the number of components. Defaults to \code{FALSE}.}
 
 \item{uncertainty}{a character string, \code{"bootstrap"} or \code{"simulation"}.
 With \code{"bootstrap"} the MSE comes from the parametric bootstrap, which generates
-its populations under the error options set. With \code{"simulation"} it is the
+its populations under the error options set. With \code{"simulation"} the MSE is the
 variance of each indicator across the \code{L} Monte Carlo populations, and
-\code{B} is not used. Simulation variance measures parameter uncertainty only
-when the coefficients are drawn. Defaults to \code{"bootstrap"}.}
+\code{B} is not used. It is returned in \code{MSE} like the bootstrap MSE. The point
+estimate is the mean of the same \code{L} values, so their variance around it is the
+model-based MSE of the point estimate, given the drawn parameters. It measures parameter
+uncertainty only when the coefficients are drawn. Defaults to \code{"bootstrap"}.}
 
 \item{indicators}{a list of strings containing outcome indicators that should be calculated. 
 Defaults to NULL, which selects all indicators.}

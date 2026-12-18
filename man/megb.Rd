@@ -13,7 +13,8 @@ megb(
   domains,
   transformation = "no",
   mse = TRUE,
-  mse_type = c("var", "mse"),
+  mse_type = c("mse", "var"),
+  ci_type = NULL,
   bootstrap_refit = c("leaves_only", "full", "lmm_only"),
   bench_target = c("truth", "fixed"),
   B = 100,
@@ -93,7 +94,7 @@ population predictions are back-transformed before domain aggregation.}
 
 \item{mse}{logical. If \code{TRUE} (default), runs the parametric bootstrap
 to quantify uncertainty. The form of the resulting summary is controlled
-by \code{mse_type}.
+by \code{mse_type} and \code{ci_type}.
 The EM loop runs until the stopping rule set by \code{em_stop} and
 \code{em_tol} is met, or for at most \code{em_maxit} iterations. If
 \eqn{\sigma_u} collapses toward zero, that typically reflects
@@ -104,18 +105,26 @@ comparing specifications with and without the area-level covariates
 and by leave-areas-out cross-validation, rather than by truncating
 the EM loop.}
 
-\item{mse_type}{one of \code{"var"} (default) or \code{"mse"}. \code{"var"}
-reports the variance of the bootstrap prediction errors (each replicate's
-domain mean minus its bootstrap truth, centred per domain) and forms the CI
-as the basic bootstrap interval: the point estimate minus the errors' upper
-and lower quantiles (the quantiles were added before 5 Oct 2026). Benchmarked CIs use the centred residual
-between benchmarked-bootstrap and bootstrap-truth, again as in \code{xgb}.
-\code{"mse"} reports the prediction MSE \eqn{E[(\hat\theta-\theta)^2]} —
-computed in transformed space and back-mapped via the delta method for the
-unbenchmarked estimator, and directly in original space for the
-benchmarked estimator — and uses a normal-approximation CI. \code{"mse"}
-is generally wider than \code{"var"} because it includes the irreducible
-variability of the random effect.}
+\item{mse_type}{one of \code{"mse"} (default) or \code{"var"}. Both start from the
+bootstrap errors, each replicate's area estimate minus its bootstrap truth, on the reporting
+scale. With \code{boot_truth = "ea"} the truth includes the J3 EA term. \code{"mse"} reports
+the bootstrap MSE, the mean over the replicates of the squared error, which includes the
+bootstrap bias. \code{"var"} reports the variance of the errors. It excludes the bootstrap
+bias, which \code{boot_bias} reports separately. Benchmarked values use the benchmarked
+replicates against the same truth. The default was \code{"var"} until 17 Dec 2026. Until
+then \code{"mse"} was computed on the model scale and mapped back by the delta method for
+transformed outcomes. It is now computed on the reporting scale for every transformation.
+\code{\link{megb_recompute_uncertainty}} turns a saved fit from one measure into the other
+without refitting.}
+
+\item{ci_type}{the interval. With the bootstrap, \code{"basic"} or \code{"normal"}.
+\code{"basic"} is the basic bootstrap interval, the estimate minus the upper and lower
+quantiles of the centred errors, so it excludes the bootstrap bias. \code{"normal"} is the
+estimate plus or minus \eqn{z} times the root of the value set by \code{mse_type}.
+\code{NULL} (default) pairs the interval with the measure, \code{"normal"} with
+\code{mse_type = "mse"} (the default from 17 Dec 2026) and \code{"basic"} with \code{"var"}
+(the default before). With
+\code{uncertainty = "simulation"}, \code{"percentile"} (default) or \code{"normal"}.}
 
 \item{ci_scale}{how the interval is formed with \code{transformation = "no"}, one of
 \code{"original"} (default), \code{"truncated"} or \code{"logit"}. With
@@ -123,7 +132,7 @@ variability of the random effect.}
 below zero. \code{"truncated"} cuts the interval at 0 for a non-negative outcome and
 at 1 for an outcome in [0, 1]. A truth cannot lie beyond those bounds, so coverage is
 unchanged and only the reported interval is shorter. \code{"logit"} (outcome in
-[0, 1], \code{mse_type = "var"}) forms the basic bootstrap interval from the
+[0, 1], \code{ci_type = "basic"} or \code{"percentile"}) forms the basic bootstrap interval from the
 errors on the logit scale, \eqn{logit(\hat\theta^*) - logit(\theta^*)}, with
 values clamped to [1e-4, 1 - 1e-4], and maps it back. It stays inside (0, 1) and is
 asymmetric near the bounds. Its coverage can differ from the original interval and
@@ -477,12 +486,15 @@ each area and refitting the leaves of every tree on that resample, with the tree
 It then estimates the variance components on a resample of whole sampled areas, draws
 each sampled area's effect given the sample and each unsampled area's from
 \eqn{N(0, \sigma_u^2)}, and, with \code{boot_truth = "ea"}, draws an error for every census
-EA as the J3 bootstrap does (a sampled EA given its own residual). \code{Var} is the mean
-squared deviation of the draws from the point estimate, and the interval is the draws'
-percentile interval. Point estimates are unchanged. The draws, the drawn variance
+EA as the J3 bootstrap does (a sampled EA given its own residual). With \code{mse_type = "mse"}
+(default) \code{var} is the MSE, the mean squared deviation of the draws from the point
+estimate. With \code{"var"} it is the variance of the draws, which leaves out the shift of their
+mean from the point estimate. The interval is the draws' percentile interval
+(\code{ci_type = "percentile"}, default) or the normal interval (\code{"normal"}). Point
+estimates are unchanged. The draws, the drawn variance
 components and the shift of the draws' mean from the point estimate are in
-\code{boot_diag$simulation}. Needs \code{transformation = "no"}, the lightgbm or
-xgboost engine and \code{mse_type = "var"}. The benchmarked draws use the point
+\code{boot_diag$simulation}. Needs \code{transformation = "no"} and the lightgbm or
+xgboost engine. The benchmarked draws use the point
 estimate's target, and \code{perturb_benchmark} is not available.}
 
 \item{psu}{optional name of a column of \code{smp_data} with PSU ids, for
@@ -581,13 +593,17 @@ An object of class \code{c("megb", "xgb", "povmap")} with elements:
     \item{\code{ind}}{data frame of domain-level point estimates
       (\code{Domain}, \code{Mean}).}
     \item{\code{var}}{data frame of uncertainty estimates (\code{Domain},
-      \code{Mean}): with \code{mse_type = "var"} the variance of the centred
-      bootstrap prediction errors, with \code{"mse"} the delta-method-corrected
-      MSE; \code{NULL} if \code{mse = FALSE}.}
+      \code{Mean}, and \code{Var_bench} with a benchmark). With \code{mse_type = "mse"}
+      (default) the bootstrap MSE, with \code{"var"} the variance of the bootstrap
+      errors. The element keeps its name for compatibility. \code{mse_type} in the
+      result says which it holds. \code{NULL} if \code{mse = FALSE}.}
     \item{\code{CI}}{data frame of confidence intervals (\code{Domain},
-      \code{Lower}, \code{Upper}): with \code{mse_type = "var"} the basic
-      bootstrap interval from the prediction-error quantiles, with \code{"mse"}
-      a normal approximation; \code{NULL} if \code{mse = FALSE}.}
+      \code{Lower}, \code{Upper}). With \code{ci_type = "normal"} (default with
+      \code{mse_type = "mse"}) the estimate plus or minus \eqn{z} times the root of
+      \code{var}, with \code{"basic"} (default with \code{"var"}) the basic bootstrap
+      interval. \code{NULL} if \code{mse = FALSE}.}
+\item{\code{mse_type}, \code{ci_type}}{the measure in \code{var} and the
+      interval in \code{CI}, with \code{mse = TRUE}.}
     \item{\code{yhat}}{data frame of back-transformed sample-unit predictions
       (\code{obs_id}, \code{hat}).}
     \item{\code{model}}{the fitted GB model object (the LightGBM or xgboost
@@ -603,10 +619,10 @@ An object of class \code{c("megb", "xgb", "povmap")} with elements:
       (\code{Domain}, \code{Bias}, \code{Bias_se}, and \code{Bias_bench},
       \code{Bias_bench_se} with a benchmark): the mean over the replicates of
       the estimate minus its bootstrap truth, on the reporting scale, with its
-      Monte Carlo standard error. \code{mse_type = "var"} leaves the bias out
-      of \code{var} and \code{CI}, and \code{megb()} gives a message when
-      the squared bias exceeds a quarter of the variance in some areas.
-      \code{mse_type = "mse"} includes the squared bias. \code{NULL} if
+      Monte Carlo standard error. \code{mse_type = "mse"} includes the squared
+      bias. \code{mse_type = "var"} and the basic interval leave it out, and
+      \code{megb()} gives a message when the squared bias exceeds a quarter of the
+      variance in some areas. \code{NULL} if
       \code{mse = FALSE}.}
   }
 }

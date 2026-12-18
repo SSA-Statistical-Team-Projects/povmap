@@ -38,6 +38,16 @@ test_that("simulation: variances, intervals and draws for every area, point esti
   q <- t(apply(sm$draws[i, ], 1, quantile, probs = c(0.025, 0.975), names = FALSE))
   expect_equal(unname(as.matrix(fs$CI[, c("Lower", "Upper")])), q)  # percentile interval of the draws
   expect_true(all(sm$sigma_a2 >= 0) && all(sm$sigma_u2 >= 0))
+  expect_identical(fs$mse_type, "mse"); expect_identical(fs$ci_type, "percentile")
+  # mse_type = "var": the variance of the draws; ci_type = "normal": estimate +/- z sqrt(value). Same draws.
+  fv <- .sim_fit(M, ea_noise_var = "s2", ea_id = "ea", uncertainty = "simulation", B = 30, mse_type = "var", ci_type = "normal")
+  expect_identical(fv$boot_diag$simulation$draws, sm$draws)
+  expect_equal(fv$var$Mean, apply(sm$draws[i, ], 1, var))
+  z <- qnorm(0.975)
+  expect_equal(fv$CI$Lower, fv$ind$Mean - z * sqrt(fv$var$Mean)); expect_equal(fv$CI$Upper, fv$ind$Mean + z * sqrt(fv$var$Mean))
+  # megb_recompute_uncertainty() from the stored draws
+  r <- povmap::megb_recompute_uncertainty(fs, mse_type = "var", ci_type = "normal")
+  expect_equal(r$var, fv$var); expect_equal(r$CI, fv$CI)
 })
 
 test_that("simulation: same seed gives the same draws, sequential or on two workers", {
@@ -66,7 +76,7 @@ test_that("simulation without the EA term, with PSU ids, and fixed ea_var", {
 test_that("simulation: unsupported settings stop", {
   M <- .sim_data()
   expect_error(.sim_fit(M, uncertainty = "simulation", transformation = "log", B = 4), "transformation")
-  expect_error(.sim_fit(M, uncertainty = "simulation", mse_type = "mse", B = 4), "mse_type")
+  expect_error(.sim_fit(M, uncertainty = "simulation", ci_type = "basic", B = 4), "ci_type")
   expect_error(.sim_fit(M, psu = "psu", B = 4), "used by uncertainty")
   expect_error(.sim_fit(M, uncertainty = "simulation", psu = "nope", B = 4), "psu must name")
 })

@@ -53,7 +53,7 @@ test_that("simulation uncertainty is the variance across the L populations", {
   expect_identical(r$MSE$Domain, r$ind$Domain)
   m <- as.matrix(r$MSE[, -1])
   expect_true(all(is.finite(m)) && all(m >= 0))
-  expect_null(attr(r$ind, "simulation_var"))
+  expect_null(attr(r$ind, "simulation_mse"))
 })
 
 test_that("simulation without coefficient draws warns", {
