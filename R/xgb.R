@@ -183,7 +183,7 @@ ht_var_weighted_mean <- function(y, w, g) {
 #' \code{domains} and \code{sub_domains}.
 #' @param smp_weights a character string containing the name of the variable that
 #' indicates weights in the \code{smp_data}. The variable has to be numeric.
-#' Defaults to \code{NULL}.
+#' Defaults to \code{NULL}, which gives every sample row the same weight.
 #' @param pop_data a data frame that needs to comprise all variables including
 #' \code{domains} and \code{sub_domains}.
 #' @param pop_weights a character string containing the name of the variable that
@@ -902,6 +902,13 @@ xgb <- function(fixed,
     interval_fns <- .interval_scale_fns(transformation)   # stops for transformations without a bounded, invertible form
   }
   out_call <- match.call()
+  # Without smp_weights every sample row weighs the same. A column of ones stands in for the weights,
+  # so the code below that reads the weights by column name works unchanged.
+  weights_given <- !is.null(smp_weights)
+  if (!weights_given) {
+    smp_weights <- ".povmap_unit_weight"
+    smp_data[[smp_weights]] <- 1
+  }
   # default to using sample weights for benchmarking if internal benchmarking
   if (is.null(benchmark_weights) & !is.null(smp_weights)) {
     benchmark_weights <- smp_weights
@@ -1077,7 +1084,7 @@ xgb <- function(fixed,
                            area_deflate = area_deflate, sub_deflate = sub_deflate, area_sampling_var = area_sampling_var,
                            sub_sampling_var = sub_sampling_var, pool_folds = pool_folds, pool_seed = pool_seed,
                            pool_fit_seed = pool_fit_seed, pool_tune = pool_tune, seed = seed,
-                           weighted_draw = (weightedBS == TRUE & !is.null(smp_weights)), impute_single_ea = impute_single_ea,
+                           weighted_draw = (weightedBS == TRUE & weights_given), impute_single_ea = impute_single_ea,
                            deflate_from = deflate_from, gb = .xgb_gb_single(gb))
     if (is.null(configs)) xgb_model <- pr$fits[[1]] else { cfg_fits <- pr$fits; xgb_model <- cfg_fits[[1]] }
     pools_record <- pr$record
@@ -1138,7 +1145,7 @@ xgb <- function(fixed,
   colnames(B_results) <- domains_pred$domains
 
   # Sample with probability proportional to sample weight if weightsBS = TRUE
-  if (weightedBS==T & !is.null(smp_weights)) {
+  if (weightedBS==T & weights_given) {
     #pop_subarea_d <- sub_domains_direct$smp_weights/sum(sub_domains_direct$smp_weights)
     pop_subarea_d <- xgb_model$wt_sub_domains/sum(xgb_model$wt_sub_domains)
     #domain_wts <- aggregate(sub_domains_direct$smp_weights,by=list(sub_domains_direct$domains),FUN=sum)$x

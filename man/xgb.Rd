@@ -92,7 +92,7 @@ must be numeric.}
 
 \item{smp_weights}{a character string containing the name of the variable that
 indicates weights in the \code{smp_data}. The variable has to be numeric.
-Defaults to \code{NULL}.}
+Defaults to \code{NULL}, which gives every sample row the same weight.}
 
 \item{pop_data}{a data frame that needs to comprise all variables including
 \code{domains} and \code{sub_domains}.}

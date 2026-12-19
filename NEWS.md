@@ -1,3 +1,9 @@
+# povmap 1.0.8.9028 (development): xgb() works without smp_weights
+
+* **Bug fix.** `xgb()` stopped with an xgboost error ("Size of weights must equal to number of rows") whenever `smp_weights` was left `NULL`. This happened with every `bootstrap_method`, including the simulation default, and also without the bootstrap. `framework_xgb()` built the vector of ones from `length()` of a one-column data frame, which is 1. Later steps also read the weights by column name.
+* Without `smp_weights`, `xgb()` now adds a column of ones named `.povmap_unit_weight` to the sample, so every row weighs the same. The returned `smp_data` carries this column. Results equal those of a call with a weight column of ones. `weightedBS` still applies only when weights are given.
+* Results with `smp_weights` are unchanged. They were checked identical to dev 9a4940e for the simulation (with and without the EA term), the out-of-fold bootstrap, the `"mdn"` bootstrap and the point estimate. `tests/testthat/test_xgb_sim.R`.
+
 # povmap 1.0.8.9027 (development): megb() works with a single covariate
 
 * **Bug fix.** `megb()` stopped with "'.' in formula and no 'data' argument" whenever the model had one covariate, with every engine. In `megb_em()` the one-column covariate frame collapsed to a vector before the design matrix was built. It now keeps its data frame shape, so one numeric covariate or one factor works, with the bootstrap, the simulation and tuning.
