@@ -5,7 +5,8 @@ get_feature_importance <- function(engine, model, features_train = NULL,
                                     train_pool = NULL) {
   switch(
     engine,
-    "xgboost"  = xgboost::xgb.importance(model = model),
+    "xgboost"  = tryCatch(xgboost::xgb.importance(model = model),
+                          error = function(e) .xgb_importance_one_feature(model, e)),
     "lightgbm" = {
       if (!requireNamespace("lightgbm", quietly = TRUE))
         return(data.frame(Feature = character(0), Importance = numeric(0)))
@@ -25,4 +26,15 @@ get_feature_importance <- function(engine, model, features_train = NULL,
     },
     stop("Engine not supported.")
   )
+}
+
+# xgboost 3.x fails in xgb.importance() on a booster with a single feature (its JSON
+# model stores the one feature name as a string, not an array). With one feature, all
+# the gain, cover and splits belong to it, so the table is built directly. Any other
+# error is passed on.
+.xgb_importance_one_feature <- function(model, e) {
+  fn <- tryCatch(stats::variable.names(model), error = function(e2) NULL)
+  if (is.null(fn)) fn <- model$feature_names
+  if (length(fn) != 1L) stop(e)
+  data.table::data.table(Feature = fn, Gain = 1, Cover = 1, Frequency = 1)
 }

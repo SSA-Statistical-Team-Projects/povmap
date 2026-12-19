@@ -180,7 +180,7 @@ megb_em <- function(Y, X, dom_name, smp_data, pop_data,
     # global getOption("na.action"). Doing the model.frame step explicitly
     # produces an object with a "terms" attribute, which model.matrix then
     # uses as-is without re-calling model.frame.
-    mm_formula  <- terms(~ . - 1, data = smp_data[, cov_names])
+    mm_formula  <- terms(~ . - 1, data = smp_data[, cov_names, drop = FALSE])
     mf_smp      <- stats::model.frame(mm_formula, data = smp_data,
                                        na.action = stats::na.pass)
     mf_pop      <- stats::model.frame(mm_formula, data = pop_data,

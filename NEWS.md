@@ -1,3 +1,9 @@
+# povmap 1.0.8.9027 (development): megb() works with a single covariate
+
+* **Bug fix.** `megb()` stopped with "'.' in formula and no 'data' argument" whenever the model had one covariate, with every engine. In `megb_em()` the one-column covariate frame collapsed to a vector before the design matrix was built. It now keeps its data frame shape, so one numeric covariate or one factor works, with the bootstrap, the simulation and tuning.
+* **Bug fix.** With the xgboost engine and xgboost 3.x, a one-covariate fit then stopped in `xgb.importance()`, which fails on any booster with a single feature (an xgboost bug). The importance table for such a booster is now built directly, giving the one feature all the gain, cover and splits. Other errors are passed on.
+* Results with two or more covariates are unchanged, since those calls do not reach either change. `tests/testthat/test-megb-single-covariate.R`.
+
 # povmap 1.0.8.9024 (development): simulation intervals are xgb()'s default where the EA term can be built
 
 * **Default change.** `bootstrap_method` now defaults to `"simulation"` when the EA term can be built. That means `bootstrap = TRUE`, `ea_noise_var` is given, `sub_domains` is the EA (one sample row each), and the call fits the simulation's limits (transformation `"no"` or `"arcsin"`, `gbm_engine = "xgboost"`, no early stopping, benchmarking, `configs` or explicit residual pools). Otherwise an unset `bootstrap_method` falls back to the out-of-fold residual bootstrap (`"povmap"`) with a message that says why, so existing calls give the results they gave before. Checked identical to dev e7a83fd on 11 calls with `n_bag = 1`.
