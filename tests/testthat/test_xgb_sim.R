@@ -82,3 +82,22 @@ test_that("the simulation is the default only where the EA term can be built", {
   ## no bootstrap: no message
   expect_no_message(suppressWarnings(run(bootstrap = FALSE)))
 })
+
+test_that("xgb() runs without smp_weights, as with weights that are all one", {
+  skip_if_not_installed("xgboost")
+  d <- make_pool_data()
+  d$smp$one <- 1
+  ## the default uncertainty (the simulation, with the EA term)
+  u <- sim_fit(d, smp_weights = NULL, ea_noise_var = "vy")
+  o <- sim_fit(d, smp_weights = "one", ea_noise_var = "vy")
+  expect_identical(u$bootstrap_method, "simulation")
+  expect_identical(u$CI, o$CI)
+  expect_identical(u$var, o$var)
+  expect_true(all(is.finite(u$var$Mean) & u$var$Mean > 0))
+  ## the simulation without the EA term, and the point estimate
+  expect_identical(sim_fit(d, smp_weights = NULL, bootstrap_method = "simulation")$CI,
+                   sim_fit(d, smp_weights = "one", bootstrap_method = "simulation")$CI)
+  expect_identical(sim_fit(d, smp_weights = NULL, bootstrap = FALSE)$ind,
+                   sim_fit(d, smp_weights = "one", bootstrap = FALSE)$ind)
+  expect_null(u$out_call$smp_weights)
+})
