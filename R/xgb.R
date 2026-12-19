@@ -638,18 +638,30 @@ ht_var_weighted_mean <- function(y, w, g) {
 #'   pools are returned in \code{mdn_pools}. In a synthetic test (16 samples, arcsin rate) the
 #'   95 percent intervals covered the truth in 99.4 percent of sampled and 96.9 percent of unsampled
 #'   domains. \code{"povmap"} with \code{area_pool = "in_sample"} covered 63 and 48 percent.
-#'   \code{"simulation"} differs from both. It draws the area means themselves, given the sample. Each
-#'   replication resamples the sample's PSUs (rows, without \code{psu}) within each domain and refreshes the leaf values of
-#'   the boosters on the resample, keeping the trees' shapes. A sampled domain's model part comes from a fold booster that
-#'   held its domain out (\code{sim_folds} domain folds). An unsampled domain's comes from the point fit's boosters. The
-#'   variance components are estimated on a resample of whole domains, from the out-of-fold residuals. A sampled domain's
-#'   effect is then drawn given its residuals, and an unsampled domain's from \eqn{N(0, \sigma_u^2)}. With
+#'   \code{"simulation"} differs from both. It draws the area means themselves. Each replication
+#'   resamples the sample's PSUs (rows, without \code{psu}) within each domain and refreshes the leaf values of the
+#'   boosters on the resample, keeping the trees' shapes. The variance components are estimated on a resample of whole
+#'   domains, from the out-of-fold residuals of boosters that held each domain out (\code{sim_folds} domain folds). By
+#'   default (\code{sim_condition = FALSE}) every domain is drawn like an unsampled one. Its model part comes from the
+#'   point fit's boosters, and its effect is drawn from \eqn{N(0, \sigma_u^2)} without using its residuals. With
+#'   \code{sim_condition = TRUE} a sampled domain's model part comes from the fold booster that held it out, and its
+#'   effect is drawn given its residuals. Unsampled domains get the same draws under both settings. With
 #'   \code{ea_noise_var} every census cell also gets an EA error with variance \eqn{\sigma_a^2}, as in the J3 bootstrap of
-#'   \code{megb()}, and a sampled cell's is drawn given its own residual. \code{Mean} is \code{xgb()}'s point estimate,
-#'   \code{var} is the mean squared deviation of the \code{B} draws from it, and the interval is the draws' percentile
-#'   interval. Diagnostics are in \code{sim_diag}. It is for transformations \code{"no"} and \code{"arcsin"}, with
-#'   \code{gbm_engine = "xgboost"} and no early stopping, benchmarking or \code{configs}. It takes about 15 leaf refreshes per
-#'   replication. In a synthetic test (16 samples, 80 areas, EA-level rows with EA noise) its 95 percent intervals with
+#'   \code{megb()}. Under \code{sim_condition = TRUE} a sampled cell's EA error is drawn given its own residual.
+#'   \code{Mean} is \code{xgb()}'s point estimate, \code{var} is the mean squared deviation of the \code{B} draws from it,
+#'   and the interval is the draws' percentile interval. Diagnostics are in \code{sim_diag}. It is for transformations
+#'   \code{"no"} and \code{"arcsin"}, with \code{gbm_engine = "xgboost"} and no early stopping, benchmarking or
+#'   \code{configs}. It takes about 15 leaf refreshes per replication.
+#'   The unconditional default is conservative where the sample is informative. In the REStat check (Burkina Faso,
+#'   Mozambique and two Tanzania outcomes, 15 samples each, 18 and 19 December 2026), conditional draws covered domains
+#'   with two or more sampled EAs at 79 to 87 percent. Unconditional draws improved the interval score of these domains
+#'   by 0.11 to 0.33 in three settings and tied in the fourth (Tanzania poverty), with intervals 0.17 to 0.23 wider. In
+#'   Tanzania poverty the area variance is large relative to the EA variance, so the sample says much about each domain.
+#'   There the unconditional intervals over-covered (98 percent, variance 2.3 times the MSE). Overall coverage was 91 to
+#'   97 percent, against 85 to 90 percent for conditional draws. Neither setting can repair a total variance that is
+#'   too small. Mozambique's domains with two or more EAs stayed at 87 percent coverage. Unsampled domains, which both settings
+#'   draw alike, covered 85 percent in the Tanzania asset setting. The results that follow are for conditional draws, the default before
+#'   1.0.8.9029. In a synthetic test (16 samples, 80 areas, EA-level rows with EA noise) the 95 percent intervals with
 #'   \code{ea_noise_var} covered 93 percent of sampled and 94 percent of unsampled areas, against 99.8 and 96.6 percent for
 #'   the out-of-fold default, and were half as wide in sampled areas.
 #'   In the Malawi simulation (30 samples per design, EA layout) its sampled-TA coverage was 92 to 96 percent,
@@ -675,7 +687,9 @@ ht_var_weighted_mean <- function(y, w, g) {
 #'   \eqn{w_j} is taken as the row's \code{draw_weights} divided by \eqn{h_j}.
 #' @param ea_noise_var with \code{bootstrap_method = "simulation"}, the sampling-noise variance \eqn{s_j^2} of each sample row's transformed outcome, as the name of a column of \code{smp_data} or one number. It turns on the EA term, which needs one sample row per census cell (\code{sub_domains} are EAs). \code{NULL} (the default) draws no EA term.
 #' @param psu with \code{bootstrap_method = "simulation"}, the name of a column of \code{smp_data} with PSU ids. Rows that share a PSU within a domain are resampled together. \code{NULL} (the default) resamples rows.
-#' @param sim_folds with \code{bootstrap_method = "simulation"}, the number of domain folds for the boosters that give the sampled domains' model part and the out-of-fold residuals. Defaults to 10.
+#' @param sim_folds with \code{bootstrap_method = "simulation"}, the number of domain folds for the boosters that give the out-of-fold residuals and, with \code{sim_condition = TRUE}, the sampled domains' model part. Defaults to 10.
+#' @param sim_condition with \code{bootstrap_method = "simulation"}, whether sampled domains are drawn given their own residuals. \code{FALSE} (the default since 1.0.8.9029) draws every domain like an unsampled one, from the point fit with area and EA effects that do not use the domain's residuals. This is conservative where the sample is informative, that is where the area variance is large relative to the EA and sampling noise. \code{TRUE} gives the conditional draws of 1.0.8.9023 to 1.0.8.9028. Unsampled domains get the same draws under both settings. See \code{bootstrap_method}.
+#' @param sim_detail with \code{bootstrap_method = "simulation"}, \code{TRUE} adds \code{sim_diag$detail} for checks against census truth. It holds each census cell's domain, population weight and the base of the draws on the model scale, and each sample row's transformed outcome, out-of-fold prediction and noise variance. Defaults to \code{FALSE}.
 #' @section Out-of-fold residual pools, usage:
 #' \preformatted{
 #' tune <- xgb_tune(fixed, smp_data, smp_weights = "wt", domains = "dom",
@@ -808,6 +822,8 @@ xgb <- function(fixed,
                 ea_noise_var = NULL,
                 psu = NULL,
                 sim_folds = 10L,
+                sim_condition = FALSE,
+                sim_detail = FALSE,
                 ...){
 
   #1. Initialize
@@ -828,6 +844,10 @@ xgb <- function(fixed,
   deflate_from <- match.arg(deflate_from)
   bootstrap_method_default <- missing(bootstrap_method)
   bootstrap_method <- match.arg(bootstrap_method)
+  for (a in c("sim_condition", "sim_detail")) {
+    v <- get(a)
+    if (!is.logical(v) || length(v) != 1L || is.na(v)) stop(a, " must be TRUE or FALSE.", call. = FALSE)
+  }
   if (bootstrap_method_default) {
     ## The simulation is the default where its EA term can be built. Otherwise the out-of-fold residual
     ## bootstrap of earlier versions runs, with a message, so that existing calls keep working.
@@ -1742,7 +1762,7 @@ xgb <- function(fixed,
       .xgb_sim_setup(bsts, params, nrounds, X_smp_xgb, transform_outcome(sub_domains_direct$outcome)$y, w_train, w_dom,
                      dom_s, sub_domains_direct[[sub_domains]], X_pop_xgb, sp[[fwk$domains]], sp[[fwk$sub_domains]],
                      as.numeric(sp[[fwk$pop_weights]]), as.numeric(sp$hat_t), transformation, sim_folds, s2,
-                     if (is.null(psu)) NULL else fwk$smp_data[[psu]], domains_pred$domains))
+                     if (is.null(psu)) NULL else fwk$smp_data[[psu]], domains_pred$domains, condition = sim_condition))
     sim <- .xgb_sim_draws(S, B, seed)
     pt <- domains_pred[, "hat_pc"]
     al <- (1 - conf_level) / 2
@@ -1760,9 +1780,10 @@ xgb <- function(fixed,
       framework = fwk,
       bootstrap_method = "simulation",
       sim_diag = list(shift = data.frame(Domain = domains_pred$domains, Shift = rowMeans(sim$theta) - pt),
-                      sigma_u2 = sim$sigma_u2, sigma_e2 = sim$sigma_e2, sigma_a2 = sim$sigma_a2,
-                      ea_term = !is.null(s2), folds = S$K)
+                      sigma_u2 = sim$sigma_u2, sigma_e2 = sim$sigma_e2, sigma_a2 = sim$sigma_a2, mu = sim$mu,
+                      ea_term = !is.null(s2), folds = S$K, condition = S$condition)
     )
+    if (sim_detail) result$sim_diag$detail <- .xgb_sim_detail(S)
     if (keep_replicates) result$replicates <- list(domains = as.character(domains_pred$domains), B = B,
                                                    transformation = transformation, estimate = sim$theta)
   } else if (bootstrap==T && bootstrap_method == "mdn") {
