@@ -315,6 +315,12 @@
 #'   with no matching unit are drawn independently of the truth, and megb reports their number.
 #'   Without \code{ea_size}, each \code{ea_id} is one EA and may appear in at most one sample row.
 #'   \code{boot_diag$boot_area_var$ea_term} reports the number of units and of EAs.
+#'   Give \code{ea_count} instead when the frame gives the number of EAs in each unit.
+#' @param ea_count optional name of a column of \code{pop_data} with the number of census EAs
+#'   in each \code{ea_id} unit, from the sampling frame. Whole numbers of at least 1, constant
+#'   within a unit. It is used as \eqn{m_k} directly (raised to the number of sample rows linked
+#'   to the unit), and everything else works as with \code{ea_size}. Give \code{ea_size} or
+#'   \code{ea_count}, not both.
 #' @param bootstrap_refit one of \code{"leaves_only"} (default),
 #'   \code{"full"}, or \code{"lmm_only"}.
 #'   \code{"leaves_only"} (xgboost only) freezes the tree structure of the
@@ -633,6 +639,7 @@ megb <- function(fixed,
                  ea_id            = NULL,
                  ea_var           = NULL,
                  ea_size          = NULL,
+                 ea_count         = NULL,
                  boot_synthetic = FALSE,
                  ci_scale = c("original", "truncated", "logit"),
                  tune             = getOption("megb.tune", TRUE),
@@ -677,7 +684,7 @@ megb <- function(fixed,
   errors          <- match.arg(errors)
   boot_area_var   <- match.arg(boot_area_var)
   boot_truth      <- match.arg(boot_truth)
-  .megb_check_ea_args(ea_noise_var, ea_id, ea_var, smp_data, pop_data, ea_size)
+  .megb_check_ea_args(ea_noise_var, ea_id, ea_var, smp_data, pop_data, ea_size, ea_count)
   # boot_truth = "ea" (the default) needs the sampling noise of each sample row, or sigma_a^2 itself. Without
   # either, the EA-level variance cannot be told apart from that noise, so the bootstrap stays as before.
   if (boot_truth == "ea" && isTRUE(mse) && is.null(ea_noise_var) && is.null(ea_var)) {
@@ -1241,7 +1248,7 @@ megb <- function(fixed,
     # EA ids become integer codes, so the bootstrap refits never see a character column.
     if (boot_truth == "ea") {
       .ea_cols <- .megb_ea_columns(fwk, ea_noise_var, ea_id, nrow(boot_smp_data), nrow(boot_pop_data),
-                                   ea_size = ea_size, pop_weights = pop_weights)
+                                   ea_size = ea_size, pop_weights = pop_weights, ea_count = ea_count)
       boot_smp_data$.megb_ea_s2 <- .ea_cols$smp_s2
       boot_smp_data$.megb_ea_id <- .ea_cols$smp_id
       boot_pop_data$.megb_ea_id <- .ea_cols$pop_id

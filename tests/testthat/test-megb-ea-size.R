@@ -111,3 +111,24 @@ test_that("megb: units larger than EAs, repeated unit ids in the sample, point e
   expect_error(suppressMessages(.es_fit(M2, ea_noise_var = "s2", ea_id = "ea", ea_size = -1)), "positive")
   expect_error(suppressMessages(.es_fit(M2, ea_noise_var = "s2", ea_id = "ea", ea_size = "x1")), "constant|positive")
 })
+
+test_that("megb: ea_count gives the frame's EA counts directly, the same as an exact ea_size", {
+  M <- .es_data()
+  M2 <- M; M2$smp$ea <- NULL; names(M2$smp)[names(M2$smp) == "unit"] <- "ea"
+  M2$pop$ea <- M2$pop$unit
+  M2$pop$n_ea <- as.numeric(table(M2$pop$ea)[M2$pop$ea])
+  fit2 <- function(...) suppressMessages(suppressWarnings(povmap::megb(
+    fixed = y ~ x1 + x2, smp_data = M2$smp, smp_weights = "wt",
+    pop_data = M2$pop[, c("dom", "ea", "n_ea", "x1", "x2", "w")], pop_weights = "w", domains = "dom",
+    transformation = "no", mse = TRUE, B = 6, na.rm = FALSE, seed = 5, cv_nfold = 5, tune = FALSE,
+    gradient_params = list(eta = 0.3, max_depth = 2, subsample = 1, nrounds = 40),
+    ea_noise_var = "s2", ea_id = "ea", ea_var = 0.05, ...)))
+  f_size  <- fit2(ea_size = 100)
+  f_count <- fit2(ea_count = "n_ea")
+  expect_equal(f_count$var, f_size$var); expect_equal(f_count$ind, f_size$ind)
+  expect_equal(f_count$boot_diag$boot_area_var$ea_term$n_ea_pop, nrow(M2$pop))
+  expect_error(fit2(ea_count = "n_ea", ea_size = 100), "not both")
+  expect_error(fit2(ea_count = "x1"), "whole numbers")
+  M2$pop$n_ea[1] <- M2$pop$n_ea[1] + 1
+  expect_error(fit2(ea_count = "n_ea"), "constant")
+})

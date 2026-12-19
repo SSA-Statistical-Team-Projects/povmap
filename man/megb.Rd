@@ -50,6 +50,7 @@ megb(
   ea_id = NULL,
   ea_var = NULL,
   ea_size = NULL,
+  ea_count = NULL,
   boot_synthetic = FALSE,
   ci_scale = c("original", "truncated", "logit"),
   tune = getOption("megb.tune", TRUE),
@@ -204,7 +205,14 @@ the mean of its \eqn{m_k} EA errors, so a unit with area share \eqn{s_k} adds
 \eqn{m_k} equal EA rows, without the extra rows. Point estimates do not change. Sample rows
 with no matching unit are drawn independently of the truth, and megb reports their number.
 Without \code{ea_size}, each \code{ea_id} is one EA and may appear in at most one sample row.
-\code{boot_diag$boot_area_var$ea_term} reports the number of units and of EAs.}
+\code{boot_diag$boot_area_var$ea_term} reports the number of units and of EAs.
+Give \code{ea_count} instead when the frame gives the number of EAs in each unit.}
+
+\item{ea_count}{optional name of a column of \code{pop_data} with the number of census EAs
+in each \code{ea_id} unit, from the sampling frame. Whole numbers of at least 1, constant
+within a unit. It is used as \eqn{m_k} directly (raised to the number of sample rows linked
+to the unit), and everything else works as with \code{ea_size}. Give \code{ea_size} or
+\code{ea_count}, not both.}
 
 \item{bootstrap_refit}{one of \code{"leaves_only"} (default),
 \code{"full"}, or \code{"lmm_only"}.

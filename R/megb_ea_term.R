@@ -82,7 +82,7 @@
 #  sampled EA's m_j, v_j and lambda_j (a single pool_sd for all when fewer than 2 replicates); re_shift: the change to the
 #  back-transformation's variance term for the truth cells (the EA part is drawn explicitly).
 #
-# Pseudo-EAs (megb(ea_size = ), 18 Dec 2026). pop_ea_m, when given, is the number of EAs m_k of each population
+# Pseudo-EAs (megb(ea_size = ) or megb(ea_count = ), 18-19 Dec 2026). pop_ea_m, when given, is the number of EAs m_k of each population
 # row's unit (constant within a unit). ea_id then names population units that may hold several EAs (for example
 # Ethiopia's Kebeles), and each unit k counts as m_k equal EAs. A sample row linked to unit k is one of those EAs,
 # so several sample rows may share a unit id, and m_k is raised to the number n_k of sample rows linked to k.
@@ -177,7 +177,7 @@
 }
 
 # Internal: checks of megb()'s EA arguments against the input data.
-.megb_check_ea_args <- function(ea_noise_var, ea_id, ea_var, smp_data, pop_data, ea_size = NULL) {
+.megb_check_ea_args <- function(ea_noise_var, ea_id, ea_var, smp_data, pop_data, ea_size = NULL, ea_count = NULL) {
   if (!is.null(ea_noise_var)) {
     if (is.character(ea_noise_var)) {
       if (length(ea_noise_var) != 1L || !ea_noise_var %in% names(smp_data))
@@ -209,6 +209,17 @@
       stop("ea_size must name a column of pop_data, or be a single positive number.")
     }
   }
+  if (!is.null(ea_count)) {
+    if (!is.null(ea_size)) stop("Give ea_size or ea_count, not both.")
+    if (is.null(ea_id)) stop("ea_count needs ea_id, the population units that hold the EAs.")
+    if (!is.character(ea_count) || length(ea_count) != 1L || !ea_count %in% names(pop_data))
+      stop("ea_count must name a column of pop_data.")
+    v <- pop_data[[ea_count]]
+    if (!is.numeric(v) || anyNA(v) || any(!is.finite(v)) || any(v < 1) || any(abs(v - round(v)) > 1e-8))
+      stop("ea_count: the column must hold whole numbers of at least 1 in every population row.")
+    if (any(tapply(v, as.character(pop_data[[ea_id]]), function(z) diff(range(z))) > 0))
+      stop("ea_count: the column must be constant within each ea_id unit.")
+  }
   invisible(TRUE)
 }
 
@@ -223,7 +234,8 @@
 
 # Internal: the EA columns attached to the bootstrap's sample and population data, from the framework's
 # data (same rows, same order, as the weights). EA ids become integer codes shared by both data sets.
-.megb_ea_columns <- function(fwk, ea_noise_var, ea_id, n_smp, n_pop, ea_size = NULL, pop_weights = NULL) {
+.megb_ea_columns <- function(fwk, ea_noise_var, ea_id, n_smp, n_pop, ea_size = NULL, pop_weights = NULL,
+                             ea_count = NULL) {
   if (nrow(fwk$smp_data) != n_smp || nrow(fwk$pop_data) != n_pop)
     stop("boot_truth = \"ea\": the bootstrap data do not line up with the input rows. Set boot_truth = \"area\".")
   smp_s2 <- if (is.null(ea_noise_var)) NULL
@@ -246,6 +258,8 @@
     pw <- if (!is.null(pop_weights) && length(fwk$pop_weights_vec) == n_pop) fwk$pop_weights_vec
           else if (!is.null(pop_weights) && pop_weights %in% names(fwk$pop_data)) fwk$pop_data[[pop_weights]] else NULL
     pop_m <- .megb_ea_unit_m(pop_id, pw, size_row)
+  } else if (!is.null(ea_count)) {
+    pop_m <- round(as.numeric(fwk$pop_data[[ea_count]]))   # the frame's EA count of each row's unit
   }
   list(smp_s2 = smp_s2, smp_id = smp_id, pop_id = pop_id, pop_m = pop_m)
 }
