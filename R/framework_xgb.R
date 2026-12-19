@@ -73,7 +73,7 @@ if (!is.null(benchmark_level) && !benchmark_level %in% colnames(smp_data)) {
     if (!is.null(smp_weights)) {
     smp_weights <- smp_data[, smp_weights]
   } else {
-    smp_weights <- rep(1, length = length(Y_smp))
+    smp_weights <- rep(1, length = nrow(smp_data))
   }
 
     pop_weights_name <- pop_weights

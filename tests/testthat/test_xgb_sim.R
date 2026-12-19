@@ -82,3 +82,73 @@ test_that("the simulation is the default only where the EA term can be built", {
   ## no bootstrap: no message
   expect_no_message(suppressWarnings(run(bootstrap = FALSE)))
 })
+
+test_that("xgb() runs without smp_weights, as with weights that are all one", {
+  skip_if_not_installed("xgboost")
+  d <- make_pool_data()
+  d$smp$one <- 1
+  ## the default uncertainty (the simulation, with the EA term)
+  u <- sim_fit(d, smp_weights = NULL, ea_noise_var = "vy")
+  o <- sim_fit(d, smp_weights = "one", ea_noise_var = "vy")
+  expect_identical(u$bootstrap_method, "simulation")
+  expect_identical(u$CI, o$CI)
+  expect_identical(u$var, o$var)
+  expect_true(all(is.finite(u$var$Mean) & u$var$Mean > 0))
+  ## the simulation without the EA term, and the point estimate
+  expect_identical(sim_fit(d, smp_weights = NULL, bootstrap_method = "simulation")$CI,
+                   sim_fit(d, smp_weights = "one", bootstrap_method = "simulation")$CI)
+  expect_identical(sim_fit(d, smp_weights = NULL, bootstrap = FALSE)$ind,
+                   sim_fit(d, smp_weights = "one", bootstrap = FALSE)$ind)
+  expect_null(u$out_call$smp_weights)
+})
+
+test_that("draws are unconditional by default, and sim_condition = TRUE conditions sampled domains (19 Dec)", {
+  skip_if_not_installed("xgboost")
+  d <- make_pool_data()
+  for (ea in list(NULL, "vy")) {
+    u <- sim_fit(d, bootstrap_method = "simulation", ea_noise_var = ea, keep_replicates = TRUE)
+    u2 <- sim_fit(d, bootstrap_method = "simulation", ea_noise_var = ea, keep_replicates = TRUE, sim_condition = FALSE)
+    c1 <- sim_fit(d, bootstrap_method = "simulation", ea_noise_var = ea, keep_replicates = TRUE, sim_condition = TRUE)
+    expect_identical(u$replicates$estimate, u2$replicates$estimate)
+    expect_false(u$sim_diag$condition); expect_true(c1$sim_diag$condition)
+    unsampled <- !as.character(u$ind$Domain) %in% d$smp$dom
+    expect_true(any(unsampled) && !all(unsampled))
+    ## the point estimate and the unsampled domains' draws do not depend on the setting
+    expect_equal(u$ind$Mean, c1$ind$Mean)
+    expect_identical(u$replicates$estimate[unsampled, ], c1$replicates$estimate[unsampled, ])
+    expect_identical(u$CI[unsampled, ], c1$CI[unsampled, ])
+    ## the variance components do not depend on it either: they come from the out-of-fold residuals
+    expect_identical(u$sim_diag$sigma_u2, c1$sim_diag$sigma_u2)
+    expect_identical(u$sim_diag$mu, c1$sim_diag$mu)
+    ## sampled domains do
+    expect_false(isTRUE(all.equal(u$replicates$estimate[!unsampled, ], c1$replicates$estimate[!unsampled, ])))
+    expect_true(all(u$var$Mean > 0))
+  }
+  expect_error(sim_fit(d, bootstrap_method = "simulation", sim_condition = NA), "sim_condition must be TRUE or FALSE")
+  expect_error(sim_fit(d, bootstrap_method = "simulation", sim_detail = "yes"), "sim_detail must be TRUE or FALSE")
+})
+
+test_that("sim_detail adds diagnostic detail without changing the draws", {
+  skip_if_not_installed("xgboost")
+  d <- make_pool_data()
+  for (cond in c(FALSE, TRUE)) {
+    e <- sim_fit(d, bootstrap_method = "simulation", ea_noise_var = "vy", sim_condition = cond)
+    e1 <- sim_fit(d, bootstrap_method = "simulation", ea_noise_var = "vy", sim_condition = cond, sim_detail = TRUE)
+    expect_null(e$sim_diag$detail)
+    expect_identical(e1$CI, e$CI)
+    det <- e1$sim_diag$detail
+    expect_equal(nrow(det$rows), nrow(d$smp)); expect_equal(nrow(det$cells), nrow(d$pop))
+    expect_true(all(det$rows$cell %in% det$cells$cell))
+    expect_equal(det$rows$s2, d$smp$vy[match(det$rows$cell, d$smp$sub)])
+    expect_length(e1$sim_diag$mu, 30L)
+    ## the base of the draws is the point fit everywhere when unconditional, and for unsampled cells always
+    smp_cell <- det$cells$domain %in% d$smp$dom
+    if (!cond) expect_false(any(is.na(det$cells$base)))
+    expect_true(all(is.finite(det$cells$base[!smp_cell])))
+  }
+  b0 <- sim_fit(d, bootstrap_method = "simulation", ea_noise_var = "vy", sim_detail = TRUE)$sim_diag$detail$cells
+  b1 <- sim_fit(d, bootstrap_method = "simulation", ea_noise_var = "vy", sim_condition = TRUE, sim_detail = TRUE)$sim_diag$detail$cells
+  smp_cell <- b0$domain %in% d$smp$dom
+  expect_identical(b0$base[!smp_cell], b1$base[!smp_cell])
+  expect_false(isTRUE(all.equal(b0$base[smp_cell], b1$base[smp_cell])))
+})
