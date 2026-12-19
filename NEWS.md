@@ -1,3 +1,7 @@
+# povmap 1.0.8.9032 (development): megb() follows options(fastmegb.portable = TRUE)
+
+* With `options(fastmegb.portable = TRUE)` (fastmegb with `megb_control(portable = )`), `megb()` gives the same results on Windows, Linux and macOS for the same data, build and seed. povmap's own steps that sorted labels in the session's locale now sort them in byte order (C locale): the levels of character and factor covariates, and so the dummy columns of the design matrix, the order of the bootstrap rows by domain, the EA ids of the J3 EA term, and the benchmark groups that the benchmark draws are assigned to. Windows sorts in its own collation and Linux servers often in C.UTF-8, so labels with accents, mixed case or punctuation came out in different orders. fastmegb handles the rest (tuner folds, logarithms and fused multiply-add in the random-intercept step).
+* Without the option nothing changes.
 # povmap 1.0.8.9031 (development): xgb() simulation draws use the first bagged booster only
 
 * **Change.** With `bootstrap_method = "simulation"` and `n_bag > 1`, each draw of `xgb()` now refreshes the leaves of the first booster only. Before, it refreshed all `n_bag` point boosters and averaged them. Bagging now changes the point estimate only, as in `megb()` and in `xgb()`'s residual bootstrap, which already used one booster. `Mean` does not change. With `n_bag = 1` nothing changes.

@@ -107,7 +107,10 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
 
   # Sort smp_data and pop_data by domain so the per-domain block samplers,
   # tapply aggregation, and sample_ui all operate on consistent orderings.
-  sort_smp <- order(as.character(smp_data[[dom_name]]))
+  # Byte order under options(fastmegb.portable = TRUE), so the bootstrap rows
+  # are in the same order on every computer.
+  .ord <- function(x) if (isTRUE(getOption("fastmegb.portable", FALSE))) order(x, method = "radix") else order(x)
+  sort_smp <- .ord(as.character(smp_data[[dom_name]]))
   smp_data <- smp_data[sort_smp, , drop = FALSE]
   Y        <- Y[sort_smp]
   if (!is.null(unit_pred_smp))   unit_pred_smp   <- unit_pred_smp[sort_smp]
@@ -152,7 +155,7 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
     smp_weights_vec[!keep] <- 1
   }
 
-  sort_pop   <- order(as.character(pop_data[[dom_name]]))
+  sort_pop   <- .ord(as.character(pop_data[[dom_name]]))
   pop_data   <- pop_data[sort_pop, , drop = FALSE]
   unit_preds <- unit_preds[sort_pop, , drop = FALSE]
 

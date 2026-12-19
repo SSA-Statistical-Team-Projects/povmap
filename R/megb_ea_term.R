@@ -98,7 +98,7 @@
   if (is.null(pop_ea_id)) {
     pop_ea <- seq_len(n_pop); ea_lev <- NULL
   } else {
-    ea_lev <- sort(unique(as.character(pop_ea_id)))
+    ea_lev <- .megb_sort(unique(as.character(pop_ea_id)))
     pop_ea <- match(as.character(pop_ea_id), ea_lev)
   }
   n_ea <- if (is.null(ea_lev)) n_pop else length(ea_lev)
@@ -244,7 +244,7 @@
   smp_id <- pop_id <- NULL
   if (!is.null(ea_id)) {
     pid <- as.character(fwk$pop_data[[ea_id]]); sid <- as.character(fwk$smp_data[[ea_id]])
-    lev <- sort(unique(c(pid, sid)))
+    lev <- .megb_sort(unique(c(pid, sid)))
     pop_id <- match(pid, lev); smp_id <- match(sid, lev)
     if (anyNA(pop_id)) stop("ea_id has missing values in pop_data.")
     n_unlinked <- sum(is.na(sid) | !sid %in% pid)

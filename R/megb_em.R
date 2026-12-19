@@ -20,18 +20,26 @@ input_checks_megb <- function(Y, X, dom_name, smp_data, pop_data,
   checkmate::assert_names(intersect(colnames(pop_data), colnames(smp_data)),
                            must.include = c(dom_name))
 
+  # options(fastmegb.portable = TRUE): factor levels, and so the dummy columns of
+  # the design matrix, in byte order (C locale) instead of the collation order of
+  # the session's locale, which differs between Windows and Linux.
+  portable <- isTRUE(getOption("fastmegb.portable", FALSE))
   for (col_name in names(smp_data)) {
     if (is.character(smp_data[[col_name]])) {
-      smp_data[[col_name]] <- as.factor(smp_data[[col_name]])
+      smp_data[[col_name]] <- if (portable) .megb_radix_factor(smp_data[[col_name]]) else as.factor(smp_data[[col_name]])
       warning("Variable ", col_name, " in smp_data coerced from character to factor.")
+    } else if (portable && is.factor(smp_data[[col_name]]) && col_name != dom_name) {
+      smp_data[[col_name]] <- .megb_radix_factor(smp_data[[col_name]])
     }
   }
   checkmate::assert_factor(smp_data[[dom_name]], any.missing = FALSE)
 
   for (col_name in names(pop_data)) {
     if (is.character(pop_data[[col_name]])) {
-      pop_data[[col_name]] <- as.factor(pop_data[[col_name]])
+      pop_data[[col_name]] <- if (portable) .megb_radix_factor(pop_data[[col_name]]) else as.factor(pop_data[[col_name]])
       warning("Variable ", col_name, " in pop_data coerced from character to factor.")
+    } else if (portable && is.factor(pop_data[[col_name]]) && col_name != dom_name) {
+      pop_data[[col_name]] <- .megb_radix_factor(pop_data[[col_name]])
     }
   }
   checkmate::assert_factor(pop_data[[dom_name]], any.missing = FALSE)
@@ -401,4 +409,17 @@ megb_em <- function(Y, X, dom_name, smp_data, pop_data,
   have <- names(params)
   keep <- vapply(names(def), function(n) !(n %in% have) && !any(alias[[n]] %in% have), logical(1))
   c(params, def[keep])
+}
+
+# A factor whose levels are in byte order (C locale), whatever the session's
+# locale. A factor keeps its levels, reordered. Used under options(fastmegb.portable = TRUE).
+.megb_radix_factor <- function(x) {
+  lev <- if (is.factor(x)) levels(x) else unique(x[!is.na(x)])
+  factor(as.character(x), levels = sort(lev, method = "radix"))
+}
+
+# sort(), in byte order under options(fastmegb.portable = TRUE), so that the
+# order does not depend on the session's locale. Otherwise sort() as before.
+.megb_sort <- function(x) {
+  if (isTRUE(getOption("fastmegb.portable", FALSE))) sort(x, method = "radix") else sort(x)
 }
