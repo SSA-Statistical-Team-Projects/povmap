@@ -77,6 +77,8 @@ xgb(
   ea_noise_var = NULL,
   psu = NULL,
   sim_folds = 10L,
+  sim_condition = FALSE,
+  sim_detail = FALSE,
   ...
 )
 }
@@ -567,18 +569,30 @@ population-weighted mean of the back-transformed cell predictions, without smear
 pools are returned in \code{mdn_pools}. In a synthetic test (16 samples, arcsin rate) the
 95 percent intervals covered the truth in 99.4 percent of sampled and 96.9 percent of unsampled
 domains. \code{"povmap"} with \code{area_pool = "in_sample"} covered 63 and 48 percent.
-\code{"simulation"} differs from both. It draws the area means themselves, given the sample. Each
-replication resamples the sample's PSUs (rows, without \code{psu}) within each domain and refreshes the leaf values of
-the boosters on the resample, keeping the trees' shapes. A sampled domain's model part comes from a fold booster that
-held its domain out (\code{sim_folds} domain folds). An unsampled domain's comes from the point fit's boosters. The
-variance components are estimated on a resample of whole domains, from the out-of-fold residuals. A sampled domain's
-effect is then drawn given its residuals, and an unsampled domain's from \eqn{N(0, \sigma_u^2)}. With
+\code{"simulation"} differs from both. It draws the area means themselves. Each replication
+resamples the sample's PSUs (rows, without \code{psu}) within each domain and refreshes the leaf values of the
+boosters on the resample, keeping the trees' shapes. The variance components are estimated on a resample of whole
+domains, from the out-of-fold residuals of boosters that held each domain out (\code{sim_folds} domain folds). By
+default (\code{sim_condition = FALSE}) every domain is drawn like an unsampled one. Its model part comes from the
+point fit's boosters, and its effect is drawn from \eqn{N(0, \sigma_u^2)} without using its residuals. With
+\code{sim_condition = TRUE} a sampled domain's model part comes from the fold booster that held it out, and its
+effect is drawn given its residuals. Unsampled domains get the same draws under both settings. With
 \code{ea_noise_var} every census cell also gets an EA error with variance \eqn{\sigma_a^2}, as in the J3 bootstrap of
-\code{megb()}, and a sampled cell's is drawn given its own residual. \code{Mean} is \code{xgb()}'s point estimate,
-\code{var} is the mean squared deviation of the \code{B} draws from it, and the interval is the draws' percentile
-interval. Diagnostics are in \code{sim_diag}. It is for transformations \code{"no"} and \code{"arcsin"}, with
-\code{gbm_engine = "xgboost"} and no early stopping, benchmarking or \code{configs}. It takes about 15 leaf refreshes per
-replication. In a synthetic test (16 samples, 80 areas, EA-level rows with EA noise) its 95 percent intervals with
+\code{megb()}. Under \code{sim_condition = TRUE} a sampled cell's EA error is drawn given its own residual.
+\code{Mean} is \code{xgb()}'s point estimate, \code{var} is the mean squared deviation of the \code{B} draws from it,
+and the interval is the draws' percentile interval. Diagnostics are in \code{sim_diag}. It is for transformations
+\code{"no"} and \code{"arcsin"}, with \code{gbm_engine = "xgboost"} and no early stopping, benchmarking or
+\code{configs}. It takes about 15 leaf refreshes per replication.
+The unconditional default is conservative where the sample is informative. In the REStat check (Burkina Faso,
+Mozambique and two Tanzania outcomes, 15 samples each, 18 and 19 December 2026), conditional draws covered domains
+with two or more sampled EAs at 79 to 87 percent. Unconditional draws improved the interval score of these domains
+by 0.11 to 0.33 in three settings and tied in the fourth (Tanzania poverty), with intervals 0.17 to 0.23 wider. In
+Tanzania poverty the area variance is large relative to the EA variance, so the sample says much about each domain.
+There the unconditional intervals over-covered (98 percent, variance 2.3 times the MSE). Overall coverage was 91 to
+97 percent, against 85 to 90 percent for conditional draws. Neither setting can repair a total variance that is
+too small. Mozambique's domains with two or more EAs stayed at 87 percent coverage. Unsampled domains, which both settings
+draw alike, covered 85 percent in the Tanzania asset setting. The results that follow are for conditional draws, the default before
+1.0.8.9029. In a synthetic test (16 samples, 80 areas, EA-level rows with EA noise) the 95 percent intervals with
 \code{ea_noise_var} covered 93 percent of sampled and 94 percent of unsampled areas, against 99.8 and 96.6 percent for
 the out-of-fold default, and were half as wide in sampled areas.
 In the Malawi simulation (30 samples per design, EA layout) its sampled-TA coverage was 92 to 96 percent,
@@ -610,7 +624,11 @@ proportion to \eqn{w_j h_j}.}
 
 \item{psu}{with \code{bootstrap_method = "simulation"}, the name of a column of \code{smp_data} with PSU ids. Rows that share a PSU within a domain are resampled together. \code{NULL} (the default) resamples rows.}
 
-\item{sim_folds}{with \code{bootstrap_method = "simulation"}, the number of domain folds for the boosters that give the sampled domains' model part and the out-of-fold residuals. Defaults to 10.}
+\item{sim_folds}{with \code{bootstrap_method = "simulation"}, the number of domain folds for the boosters that give the out-of-fold residuals and, with \code{sim_condition = TRUE}, the sampled domains' model part. Defaults to 10.}
+
+\item{sim_condition}{with \code{bootstrap_method = "simulation"}, whether sampled domains are drawn given their own residuals. \code{FALSE} (the default since 1.0.8.9029) draws every domain like an unsampled one, from the point fit with area and EA effects that do not use the domain's residuals. This is conservative where the sample is informative, that is where the area variance is large relative to the EA and sampling noise. \code{TRUE} gives the conditional draws of 1.0.8.9023 to 1.0.8.9028. Unsampled domains get the same draws under both settings. See \code{bootstrap_method}.}
+
+\item{sim_detail}{with \code{bootstrap_method = "simulation"}, \code{TRUE} adds \code{sim_diag$detail} for checks against census truth. It holds each census cell's domain, population weight and the base of the draws on the model scale, and each sample row's transformed outcome, out-of-fold prediction and noise variance. Defaults to \code{FALSE}.}
 
 \item{...}{additional parameters to be passed to \code{xgboost}.}
 

@@ -20,6 +20,12 @@
 #     drawn given its own residual, a_j | u_d ~ N(lambda_j (r_j - mu - u_d), lambda_j s_j^2), lambda_j =
 #     sigma_a^2 / (sigma_a^2 + s_j^2).
 #
+# Steps 1, 3 and 4 above describe the conditional draws (sim_condition = TRUE). The default since 1.0.8.9029 is
+# unconditional (sim_condition = FALSE). Every domain is then drawn like an unsampled one. Its fixed part comes from
+# the point fit's boosters, and u_d and a_j are drawn from N(0, sigma_u^2) and N(0, sigma_a^2) without using the
+# domain's residuals. The fold boosters still give the out-of-fold residuals for step 2. Unsampled domains get the
+# same draws under both settings, because the random numbers are taken in the same order.
+#
 # The area mean is the population-weighted mean over its cells of the fixed part + u_d + a_j, back-transformed
 # cell by cell for "arcsin". The point estimate is xgb()'s. The reported variance is the mean squared deviation of
 # the draws from it, and the interval is the draws' percentile interval.
@@ -56,8 +62,12 @@
 # the training rows, transformed outcome and training weights of the point fit. dom_smp, cell_smp: each row's
 # domain and census cell. X_pop, dom_pop, cell_pop, pw_pop: the census cells. hat_pop: the point fit's
 # (bagged) cell predictions on the model scale. s2: per-row EA noise variance or NULL. psu: per-row PSU id or NULL.
+# condition: TRUE draws sampled domains given their residuals, FALSE (the default of xgb()) draws them like unsampled
+# domains.
 .xgb_sim_setup <- function(boosters, params, nrounds, X_smp, y_t, w_train, w_dom, dom_smp, cell_smp,
-                           X_pop, dom_pop, cell_pop, pw_pop, hat_pop, transformation, folds, s2, psu, domains_out) {
+                           X_pop, dom_pop, cell_pop, pw_pop, hat_pop, transformation, folds, s2, psu, domains_out,
+                           condition = FALSE) {
+  condition <- isTRUE(condition)
   X_smp <- as.matrix(X_smp); storage.mode(X_smp) <- "double"
   X_pop <- as.matrix(X_pop); storage.mode(X_pop) <- "double"
   n <- nrow(X_smp)
@@ -90,8 +100,9 @@
     ref_oof[ho] <- stats::predict(rb, X_smp[ho, , drop = FALSE])
     ref_pop[hp] <- stats::predict(rb, X_pop[hp, , drop = FALSE])
   }
-  ## unsampled cells: the point fit's boosters and their refresh on all rows
-  up <- which(!pop_samp)
+  ## cells drawn from the point fit's boosters and their refresh on all rows: the unsampled cells, or all cells
+  ## when the draws are unconditional
+  up <- if (condition) which(!pop_samp) else seq_len(nrow(X_pop))
   ref_full <- if (length(up)) Reduce(`+`, lapply(boosters, function(b)
     stats::predict(.xgb_refresh(b, X_smp, y_t, w_train, params, nrounds), X_pop[up, , drop = FALSE]))) / length(boosters) else numeric(0)
   ## PSUs within domains
@@ -109,7 +120,10 @@
     ea <- list(s2 = as.numeric(s2), smp_cell = m)
   }
   doms <- unique(c(sampled, unique(dom_pop)))
-  list(boosters = boosters, fold_bst = fold_bst, K = K, fold_row = fold_row, fold_pop = fold_pop,
+  ## base of the draws on the model scale: the fold booster for sampled domains' cells when conditioning, else the point fit
+  base_pop <- as.numeric(hat_pop); if (condition) base_pop[pop_samp] <- popf0[pop_samp]
+  list(condition = condition, cell_pop = as.character(cell_pop), cell_smp = as.character(cell_smp), s2_raw = s2,
+       base_pop = base_pop, boosters = boosters, fold_bst = fold_bst, K = K, fold_row = fold_row, fold_pop = fold_pop,
        params = params, nrounds = nrounds, X_smp = X_smp, X_pop = X_pop, y_t = y_t, w_train = w_train,
        w_dom = as.numeric(w_dom), dom_smp = dom_smp, up = up, hat_pop = as.numeric(hat_pop), popf0 = popf0,
        oof0 = oof0, ref_oof = ref_oof, ref_pop = ref_pop, ref_full = ref_full,
@@ -131,7 +145,7 @@
     tr <- S$fold_row != k; ho <- which(S$fold_row == k); hp <- which(S$fold_pop == k)
     rb <- .xgb_refresh(S$fold_bst[[k]], S$X_smp[tr, , drop = FALSE], S$y_t[tr], w_r[tr], S$params, S$nrounds)
     oof[ho] <- S$oof0[ho] + stats::predict(rb, S$X_smp[ho, , drop = FALSE]) - S$ref_oof[ho]
-    Fc[hp] <- S$popf0[hp] + stats::predict(rb, S$X_pop[hp, , drop = FALSE]) - S$ref_pop[hp]
+    if (S$condition) Fc[hp] <- S$popf0[hp] + stats::predict(rb, S$X_pop[hp, , drop = FALSE]) - S$ref_pop[hp]
   }
   if (length(S$up)) {
     rf <- Reduce(`+`, lapply(S$boosters, function(b)
@@ -154,11 +168,11 @@
     v_row <- rep(se2, n); wl <- S$w_dom
   }
   su2 <- max(vf$sigma_u2, 0); mu <- vf$mu
-  ## 3. area effects (sampled given the out-of-fold residuals, unsampled from N(0, sigma_u^2))
+  ## 3. area effects (sampled given the out-of-fold residuals when conditioning, the rest from N(0, sigma_u^2))
   doms <- S$domains_out
   di <- match(S$dom_smp, doms)
   p <- wl / v_row
-  ok <- !is.na(di)
+  ok <- !is.na(di) & S$condition
   A <- .megb_dom_sum(di[ok], p[ok], length(doms))
   Bv <- .megb_dom_sum(di[ok], (p * (res - mu))[ok], length(doms))
   u <- su2 * Bv / (1 + su2 * A) + sqrt(su2 / (1 + su2 * A)) * stats::rnorm(length(doms))
@@ -166,7 +180,7 @@
   ## 4. EA errors
   if (!is.null(S$ea) && sa2 > 0) {
     a <- stats::rnorm(length(z), sd = sqrt(sa2))
-    m <- which(!is.na(S$ea$smp_cell))
+    m <- if (S$condition) which(!is.na(S$ea$smp_cell)) else integer(0)
     if (length(m)) {
       lam <- sa2 / (sa2 + S$ea$s2[m])
       a[S$ea$smp_cell[m]] <- lam * (res[m] - mu - u[di[m]]) + sqrt(lam * S$ea$s2[m]) * stats::rnorm(length(m))
@@ -176,7 +190,7 @@
   if (S$transformation == "arcsin") z <- sin(pmin(pmax(z, 0), asin(1)))^2
   s <- rowsum(z * S$pw_pop, S$dom_pop, reorder = FALSE); wsum <- rowsum(S$pw_pop, S$dom_pop, reorder = FALSE)
   theta <- as.numeric((s / wsum)[doms, 1])
-  list(theta = theta, sigma_u2 = su2, sigma_e2 = se2, sigma_a2 = sa2)
+  list(theta = theta, sigma_u2 = su2, sigma_e2 = se2, sigma_a2 = sa2, mu = mu)
 }
 
 # All replications, one seed each.
@@ -186,5 +200,16 @@
   for (i in seq_len(R)) out[[i]] <- .megb_with_seed(seeds[i], .xgb_sim_rep(S))
   list(theta = do.call(cbind, lapply(out, `[[`, "theta")),
        sigma_u2 = vapply(out, `[[`, 0, "sigma_u2"), sigma_e2 = vapply(out, `[[`, 0, "sigma_e2"),
-       sigma_a2 = vapply(out, `[[`, 0, "sigma_a2"))
+       sigma_a2 = vapply(out, `[[`, 0, "sigma_a2"), mu = vapply(out, `[[`, 0, "mu"))
+}
+
+# Diagnostic detail, returned in sim_diag$detail with sim_detail = TRUE. On the model scale. cells holds each census
+# cell's domain, id, population weight and the base of the draws (the out-of-domain fold booster for sampled domains
+# when conditioning, the point fit otherwise). rows holds each sample row's domain, cell id, transformed outcome,
+# out-of-fold prediction and noise variance (NA without ea_noise_var).
+.xgb_sim_detail <- function(S) {
+  list(cells = data.frame(domain = S$dom_pop, cell = S$cell_pop, pop_weight = S$pw_pop, base = S$base_pop,
+                          stringsAsFactors = FALSE),
+       rows = data.frame(domain = S$dom_smp, cell = S$cell_smp, y_t = S$y_t, oof = S$oof0,
+                         s2 = if (is.null(S$s2_raw)) NA_real_ else S$s2_raw, stringsAsFactors = FALSE))
 }
