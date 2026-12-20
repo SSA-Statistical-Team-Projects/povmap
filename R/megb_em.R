@@ -20,10 +20,10 @@ input_checks_megb <- function(Y, X, dom_name, smp_data, pop_data,
   checkmate::assert_names(intersect(colnames(pop_data), colnames(smp_data)),
                            must.include = c(dom_name))
 
-  # options(fastmegb.portable = TRUE): factor levels, and so the dummy columns of
-  # the design matrix, in byte order (C locale) instead of the collation order of
-  # the session's locale, which differs between Windows and Linux.
-  portable <- isTRUE(getOption("fastmegb.portable", FALSE))
+  # Unless options(fastmegb.portable = FALSE): factor levels, and so the dummy
+  # columns of the design matrix, in byte order (C locale) instead of the collation
+  # order of the session's locale, which differs between Windows and Linux.
+  portable <- isTRUE(getOption("fastmegb.portable", TRUE))
   for (col_name in names(smp_data)) {
     if (is.character(smp_data[[col_name]])) {
       smp_data[[col_name]] <- if (portable) .megb_radix_factor(smp_data[[col_name]]) else as.factor(smp_data[[col_name]])
@@ -418,8 +418,8 @@ megb_em <- function(Y, X, dom_name, smp_data, pop_data,
   factor(as.character(x), levels = sort(lev, method = "radix"))
 }
 
-# sort(), in byte order under options(fastmegb.portable = TRUE), so that the
+# sort(), in byte order unless options(fastmegb.portable = FALSE), so that the
 # order does not depend on the session's locale. Otherwise sort() as before.
 .megb_sort <- function(x) {
-  if (isTRUE(getOption("fastmegb.portable", FALSE))) sort(x, method = "radix") else sort(x)
+  if (isTRUE(getOption("fastmegb.portable", TRUE))) sort(x, method = "radix") else sort(x)
 }
