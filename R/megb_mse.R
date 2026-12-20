@@ -631,6 +631,38 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
                                    pw_pop, .use_leaf, predict = .cfp,
                                    predict_unsampled = .cfu)
 
+      # megb(tune_bags = "finalists"): every run of the EM has its own setting, and each replicate refreshes and averages
+      # all runs as the point estimate does (.megb_leaf_rep_bags(), megb_mse_parallel.R). Otherwise nothing here changes.
+      if (!is.null(model$megb_fit$bag_params)) {
+        if (collect_diag) warning("options(povmap.leaves_only.diag_env) is not filled with tune_bags = \"finalists\".", call. = FALSE)
+        lmm_formula_lean <- lmm_formula; environment(lmm_formula_lean) <- globalenv()
+        S <- list(bags = .megb_bag_boot_setup(model$megb_fit, X_smp_mat, X_pop_mat, sort_smp,
+                                              as.character(smp_data[[dom_name]]), pop_dom_idx, domains, pw_pop,
+                                              .use_leaf, .cfp, .cfu, gradient_params),
+                  lmm_w = .megb_ea_lmm_weights(smp_data[[dom_name]], smp_weights_vec),
+                  X_smp_mat = X_smp_mat, X_pop_mat = X_pop_mat, y_star_smp = y_star_smp, w_ref = w_ref, fit_data = fit_data,
+                  lmm_formula = lmm_formula_lean, use_leaf = .use_leaf, cfp = .cfp, cfu = .cfu, MaxIterations = MaxIterations,
+                  ErrorTolerance = ErrorTolerance, unit_pred_smp = unit_pred_smp, gb_smp = gb_smp, newdat_d = newdat_d,
+                  pop_dom_idx = pop_dom_idx, pw_pop = pw_pop, corrected_bt = corrected_bt, domains = domains,
+                  boot_synthetic = boot_synthetic, benchmark_fn = benchmark_fn, bm_target = bm_target, smp_data = smp_data,
+                  opt_em = getOption("povmap.leaves_only.em", FALSE), opt_em_start = getOption("povmap.leaves_only.em_start", "fit"))
+        if (!is.null(bootstrap_cores) && bootstrap_cores > 1) {
+          message("leaves_only bootstrap: ", B, " replicates over ", length(S$bags), " runs of the EM on ", bootstrap_cores, " workers")
+          boots_models <- .megb_leaf_rep_parallel(B, S, bootstrap_cores)
+        } else {
+          boots_models <- lapply(seq_len(B), function(i) {
+            if (i %% max(1L, B %/% 10L) == 0L) message("leaves_only bootstrap iteration ", i, " of ", B)
+            r <- .megb_leaf_rep_bags(i, S); r$fail <- NULL; r
+          })
+        }
+        return(.mse_megb_collate(
+          boots_models = boots_models, tau_star = tau_star, pop_data = pop_data,
+          dom_name = dom_name, corrected_bt = corrected_bt,
+          benchmark_fn = benchmark_fn, domains = domains, error_sd = error_sd,
+          tau_star_orig_pc = tau_star_orig_pc, boot_area_mm = .bam
+        ))
+      }
+
       # bootstrap_cores > 1: the replicates run on a PSOCK cluster (megb_mse_parallel.R); the replicate draws no random numbers, so the result is the same as the sequential loop below.
       if (!is.null(bootstrap_cores) && bootstrap_cores > 1 && !collect_diag) {
         # the formula's environment is this function's frame (several GB: the census, the replicate data); .megb_oof_re_fit() resets it before use, so send it without
@@ -840,7 +872,9 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
       em_tol           = .error_tolerance,
       em_stop          = .em_stop,
       em_combine       = .em_combine,
-      n_bag            = 1L                 # one run of the EM per replicate (n_bag)
+      # one run of the EM per replicate, or with tune_bags = "finalists" the point fit's runs with their settings
+      n_bag            = if (is.null(.bag_params)) 1L else length(.bag_params),
+      bag_params       = .bag_params
     )
 
     # Each replicate predicts as the point estimate does, from the replicate
@@ -924,7 +958,8 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
       .predict_unsampled = predict_unsampled,
       .fold_pred       = identical(predict_sampled, "crossfit") || identical(predict_unsampled, "foldmean"),
       .em_stop         = em_stop,
-      .em_combine      = em_combine
+      .em_combine      = em_combine,
+      .bag_params      = model$megb_fit$bag_params
     ),
     parent = getNamespace("povmap")
   )

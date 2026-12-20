@@ -58,6 +58,7 @@ megb(
   tune_cores = NULL,
   clip = FALSE,
   n_bag = getOption("megb.n_bag", 5L),
+  tune_bags = getOption("megb.tune_bags", "chosen"),
   uncertainty = c("bootstrap", "simulation"),
   psu = NULL,
   ...
@@ -501,6 +502,22 @@ one run per replicate. Its MSE is therefore that of a single run, which approxim
 of the averaged estimate and likely overstates it slightly, since averaging lowers the
 variance. \code{n_bag = 1} gives the results of earlier versions exactly. Needs fastmegb
 from 15 Dec 2026 when above 1. xgboost only.}
+
+\item{tune_bags}{which tuned settings the \code{n_bag} runs of the EM use. \code{"chosen"} (default,
+\code{getOption("megb.tune_bags", "chosen")}) fits every run with the setting the tuner chose,
+as before. \code{"finalists"} (opt-in, from 20 Dec 2026) gives the runs the tuner's finalists,
+the settings scored on every outer fold of every split (with the default search the reference
+and the 4 best on the first split), ordered with the chosen setting first and the others by
+their cross-validation score. Run 1 gets the first, run 2 the second, and so on, starting
+again from the chosen setting when there are fewer finalists than runs. The estimate then
+averages over the finalists with equal weight, so it depends less on which setting the tuning
+folds happen to favour. The bootstrap follows the same assignment. The \code{"leaves_only"}
+bootstrap refreshes the last iterate's trees of every run, each with its own setting, and
+averages them as the point estimate does, so it takes about \code{n_bag} times as long. The
+full refit fits \code{n_bag} runs with the same settings per replicate. Each run's setting is
+recorded in \code{megb_model$tune$bags}. Needs \code{tune = TRUE} (otherwise every run uses
+\code{gradient_params}, with a message), a fastmegb with \code{megb_tune_bags()}, and
+\code{uncertainty = "bootstrap"}.}
 
 \item{uncertainty}{one of \code{"bootstrap"} (default) or \code{"simulation"} (opt-in, from
 17 Dec 2026). \code{"bootstrap"} is the parametric bootstrap set by \code{bootstrap_refit}

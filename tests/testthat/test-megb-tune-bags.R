@@ -1,0 +1,74 @@
+# megb(tune_bags = "finalists") (20 Dec 2026): each run of the EM gets one of the tuner's finalists, the chosen setting first,
+# and the leaves_only bootstrap refreshes every run with its own setting. "chosen" (default) leaves results unchanged.
+testthat::skip_if_not_installed("fastmegb")
+testthat::skip_if_not("megb_tune_bags" %in% getNamespaceExports("fastmegb"))
+tb_data <- function() {
+  set.seed(42)
+  D <- 30; n_pop <- 25; n_smp <- 8
+  pop <- data.frame(dom = factor(rep(sprintf("d%02d", 1:D), each = n_pop)),
+                    x1 = rnorm(D * n_pop), x2 = runif(D * n_pop), w = rpois(D * n_pop, 20) + 1)
+  u <- rnorm(D, 0, 0.3)
+  pop$y <- 1 + 0.8 * pop$x1 - 0.5 * pop$x2^2 + sin(3 * pop$x1) + u[as.integer(pop$dom)] + rnorm(nrow(pop), 0, 0.5)
+  smp <- do.call(rbind, lapply(split(pop, pop$dom)[1:24], function(d) d[sample(nrow(d), n_smp), ]))
+  smp$wt <- runif(nrow(smp), 0.5, 2)
+  list(pop = pop, smp = smp)
+}
+tb_fit <- function(n_bag, tune_bags = NULL, cores = 0, refit = "leaves_only", leaf = TRUE) {
+  d <- tb_data()
+  o <- options(povmap.leaves_only.leaf_aggregate = leaf, fastmegb.tune_cores = 1); on.exit(options(o))
+  args <- list(fixed = y ~ x1 + x2, smp_data = d$smp, smp_weights = "wt", pop_data = d$pop[, c("dom", "x1", "x2", "w")],
+               pop_weights = "w", domains = "dom", mse = TRUE, B = 4, bootstrap_refit = refit, bootstrap_cores = cores,
+               seed = 11, n_bag = n_bag, tune = TRUE, em_maxit = 4L, cv_nfold = 4L,
+               gradient_params = list(nrounds = 60, nthread = 1),
+               tune_grid = fastmegb::megb_tune_grid(max_depth = c(1, 2, 3), min_child_weight = c(1, 10)))
+  if (!is.null(tune_bags)) args$tune_bags <- tune_bags
+  suppressMessages(suppressWarnings(do.call(povmap::megb, args)))
+}
+
+test_that("tune_bags = \"chosen\" is the default and records the setting of every run", {
+  skip_on_cran()
+  a <- tb_fit(3)
+  b <- tb_fit(3, "chosen")
+  for (nm in c("ind", "MSE")) expect_identical(a[[nm]], b[[nm]])
+  tu <- a$megb_model$tune
+  expect_identical(tu$tune_bags, "chosen")
+  expect_identical(nrow(tu$bags), 3L)
+  expect_true(all(tu$bags$chosen))
+  expect_null(a$megb_model$megb_fit$bag_params)
+})
+
+test_that("tune_bags = \"finalists\" fits each run with a finalist and the bootstrap follows the runs", {
+  skip_on_cran()
+  f <- tb_fit(3, "finalists")
+  tu <- f$megb_model$tune
+  expect_identical(tu$tune_bags, "finalists")
+  expect_identical(tu$bags, attr(fastmegb::megb_tune_bags(tu, 3), "settings"))
+  bp <- f$megb_model$megb_fit$bag_params
+  expect_length(bp, 3L)
+  expect_identical(vapply(bp, `[[`, 0, "max_depth"), tu$bags$max_depth)
+  expect_true(all(is.finite(f$MSE$Mean)) && all(f$MSE$Mean > 0))
+  expect_false(isTRUE(all.equal(f$ind$Mean, tb_fit(3)$ind$Mean)))
+})
+
+test_that("with one run, the finalists bootstrap path gives the default bootstrap", {
+  skip_on_cran()
+  # n_bag = 1: run 1 is the chosen setting, so the per-run replicate must reproduce the single-run replicate
+  for (leaf in c(TRUE, FALSE)) {
+    a <- tb_fit(1, "chosen", leaf = leaf)
+    f <- tb_fit(1, "finalists", leaf = leaf)
+    expect_identical(f$ind, a$ind)
+    expect_equal(f$MSE, a$MSE, tolerance = 1e-12)
+  }
+})
+
+test_that("tune_bags = \"finalists\" with the full refit runs every setting in each replicate", {
+  skip_on_cran()
+  f <- tb_fit(2, "finalists", refit = "full")
+  expect_true(all(is.finite(f$MSE$Mean)))
+})
+
+test_that("tune_bags = \"finalists\" stops with uncertainty = \"simulation\"", {
+  d <- tb_data()
+  expect_error(povmap::megb(fixed = y ~ x1 + x2, smp_data = d$smp, pop_data = d$pop, domains = "dom",
+                            tune_bags = "finalists", uncertainty = "simulation"), "finalists")
+})

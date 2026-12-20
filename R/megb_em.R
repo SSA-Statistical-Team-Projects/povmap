@@ -132,6 +132,7 @@ megb_em <- function(Y, X, dom_name, smp_data, pop_data,
                     em_stop          = "plateau",
                     em_combine       = "average",
                     n_bag            = 1L,
+                    tune_bags        = "chosen",
                     tune             = FALSE,
                     tune_grid        = NULL,
                     tune_cores       = NULL,
@@ -211,6 +212,14 @@ megb_em <- function(Y, X, dom_name, smp_data, pop_data,
                                      engine = gbm_engine)
     if (!is.null(tune_result) && !isTRUE(tune_result$failed)) gradient_params <- tune_result$params
   }
+  # The settings of each run of the EM (n_bag), recorded in megb_model$tune$bags. With
+  # tune_bags = "finalists" the runs take the tuner's finalists, the chosen one first.
+  bag_params <- .megb_tune_bag_params(tune_result, tune_bags, n_bag, gbm_engine)
+  if (!is.null(tune_result) && !isTRUE(tune_result$failed) && !is.null(attr(bag_params, "record"))) {
+    tune_result$tune_bags <- tune_bags
+    tune_result$bags <- attr(bag_params, "record")
+  }
+  if (!identical(tune_bags, "finalists")) bag_params <- NULL
 
   model <- .megb_point_fit(
     Y                = Y,
@@ -231,6 +240,7 @@ megb_em <- function(Y, X, dom_name, smp_data, pop_data,
     em_stop          = em_stop,
     em_combine       = em_combine,
     n_bag            = n_bag,
+    bag_params       = bag_params,
     ...
   )
 
