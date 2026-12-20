@@ -29,7 +29,7 @@ test_that("tune_bags = \"chosen\" is the default and records the setting of ever
   skip_on_cran()
   a <- tb_fit(3)
   b <- tb_fit(3, "chosen")
-  for (nm in c("ind", "MSE")) expect_identical(a[[nm]], b[[nm]])
+  for (nm in c("ind", "var", "CI")) expect_identical(a[[nm]], b[[nm]])
   tu <- a$megb_model$tune
   expect_identical(tu$tune_bags, "chosen")
   expect_identical(nrow(tu$bags), 3L)
@@ -46,7 +46,7 @@ test_that("tune_bags = \"finalists\" fits each run with a finalist and the boots
   bp <- f$megb_model$megb_fit$bag_params
   expect_length(bp, 3L)
   expect_identical(vapply(bp, `[[`, 0, "max_depth"), tu$bags$max_depth)
-  expect_true(all(is.finite(f$MSE$Mean)) && all(f$MSE$Mean > 0))
+  expect_true(nrow(f$var) == nrow(f$ind) && all(is.finite(f$var$Mean)) && all(f$var$Mean > 0))
   expect_false(isTRUE(all.equal(f$ind$Mean, tb_fit(3)$ind$Mean)))
 })
 
@@ -57,14 +57,14 @@ test_that("with one run, the finalists bootstrap path gives the default bootstra
     a <- tb_fit(1, "chosen", leaf = leaf)
     f <- tb_fit(1, "finalists", leaf = leaf)
     expect_identical(f$ind, a$ind)
-    expect_equal(f$MSE, a$MSE, tolerance = 1e-12)
+    expect_equal(f$var, a$var, tolerance = 1e-12); expect_equal(f$CI, a$CI, tolerance = 1e-12)
   }
 })
 
 test_that("tune_bags = \"finalists\" with the full refit runs every setting in each replicate", {
   skip_on_cran()
   f <- tb_fit(2, "finalists", refit = "full")
-  expect_true(all(is.finite(f$MSE$Mean)))
+  expect_true(nrow(f$var) == nrow(f$ind) && all(is.finite(f$var$Mean)))
 })
 
 test_that("tune_bags = \"finalists\" stops with uncertainty = \"simulation\"", {

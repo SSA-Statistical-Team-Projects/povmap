@@ -20,6 +20,6 @@ test_that("parallel finalists bootstrap is identical to the sequential loop", {
   }
   for (tr in c("no", "arcsin")) {
     a <- fit(0, tr); b <- fit(2, tr)
-    for (nm in c("ind", "MSE")) expect_identical(a[[nm]], b[[nm]], info = paste(nm, tr))
+    for (nm in c("ind", "var", "CI")) expect_identical(a[[nm]], b[[nm]], info = paste(nm, tr))
   }
 })
