@@ -152,3 +152,13 @@ test_that("sim_detail adds diagnostic detail without changing the draws", {
   expect_identical(b0$base[!smp_cell], b1$base[!smp_cell])
   expect_false(isTRUE(all.equal(b0$base[smp_cell], b1$base[smp_cell])))
 })
+
+test_that("with n_bag > 1 the draws refresh the first booster only, so they move around Mean as with n_bag = 1", {
+  skip_if_not_installed("xgboost")
+  d <- make_pool_data()
+  e1 <- sim_fit(d, bootstrap_method = "simulation", ea_noise_var = "vy", transformation = "no", n_bag = 1, keep_replicates = TRUE)
+  e3 <- sim_fit(d, bootstrap_method = "simulation", ea_noise_var = "vy", transformation = "no", n_bag = 3, keep_replicates = TRUE)
+  expect_false(isTRUE(all.equal(e3$ind$Mean, e1$ind$Mean)))
+  expect_equal(e3$replicates$estimate - e3$ind$Mean, e1$replicates$estimate - e1$ind$Mean, tolerance = 1e-10)
+  expect_equal(e3$var$Mean, e1$var$Mean, tolerance = 1e-10)
+})
