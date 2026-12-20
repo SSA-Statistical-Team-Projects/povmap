@@ -170,21 +170,27 @@
 #'   their cross-validation score. Run 1 gets the first, run 2 the second, and so on, starting
 #'   again from the chosen setting when there are fewer finalists than runs. The estimate then
 #'   averages over the finalists with equal weight, so it depends less on which setting the tuning
-#'   folds happen to favour. The bootstrap uses the runs' settings as set by \code{bag_bootstrap}.
+#'   folds happen to favour. The bootstrap uses the runs' settings as set by \code{bag_bootstrap}
+#'   (by default \code{"rotate"} here).
 #'   Each run's setting is
 #'   recorded in \code{megb_model$tune$bags}. Needs \code{tune = TRUE} (otherwise every run uses
 #'   \code{gradient_params}, with a message), a fastmegb with \code{megb_tune_bags()}, and
 #'   \code{uncertainty = "bootstrap"}.
-#' @param bag_bootstrap with \code{tune_bags = "finalists"}, how the bootstrap replicates use the
-#'   runs. \code{"rotate"} (default, \code{getOption("megb.bag_bootstrap", "rotate")}) gives
-#'   replicate \code{b} the run \code{((b - 1) mod n_bag) + 1}: the \code{"leaves_only"} bootstrap
-#'   refreshes that run's trees only, and the full refit fits that run's setting only. The bootstrap
-#'   then costs what it costs with \code{"chosen"}, and its replicates spread evenly over the
-#'   finalists, so the intervals include the spread between them. Each replicate is a single-run
-#'   estimate while the point estimate averages the runs, so the MSE is that of one run and likely
-#'   overstates the MSE of the average slightly, as the bootstrap of \code{n_bag} does already.
+#' @param bag_bootstrap how the bootstrap replicates use the \code{n_bag} runs of the EM. Each run
+#'   draws its own cross-validation folds (and with \code{tune_bags = "finalists"} has its own
+#'   setting), and the point estimate averages the runs. \code{"first"} refreshes the first run's
+#'   trees only in every replicate, as before. \code{"rotate"} gives replicate \code{b} the run
+#'   \code{((b - 1) mod n_bag) + 1}: the \code{"leaves_only"} bootstrap refreshes that run's trees
+#'   only, and the full refit fits that run's setting only. It costs the same as \code{"first"}, and
+#'   the replicates spread evenly over the runs, so the MSE averages over their folds (and
+#'   settings) instead of resting on one run's folds. Each replicate is still a single-run
+#'   estimate, so the MSE is that of one run and likely overstates the MSE of the average slightly.
 #'   \code{"all"} refreshes (or refits) every run in every replicate and averages them as the point
-#'   estimate does, at about \code{n_bag} times the cost. Ignored unless \code{tune_bags = "finalists"}.
+#'   estimate does, at about \code{n_bag} times the cost. \code{NULL} (default,
+#'   \code{getOption("megb.bag_bootstrap")}) means \code{"first"} with \code{tune_bags = "chosen"}
+#'   (so the default output is unchanged) and \code{"rotate"} with \code{"finalists"}. With
+#'   \code{tune_bags = "chosen"} the full refit draws new folds in every replicate already, so there
+#'   only \code{"all"} changes it (\code{n_bag} runs per replicate).
 #' @param uncertainty one of \code{"bootstrap"} (default) or \code{"simulation"} (opt-in, from
 #'   17 Dec 2026). \code{"bootstrap"} is the parametric bootstrap set by \code{bootstrap_refit}
 #'   and \code{boot_truth}. \code{"simulation"} draws the area means themselves, given the
@@ -671,7 +677,7 @@ megb <- function(fixed,
                  clip             = FALSE,
                  n_bag            = getOption("megb.n_bag", 5L),
                  tune_bags        = getOption("megb.tune_bags", "chosen"),
-                 bag_bootstrap    = getOption("megb.bag_bootstrap", "rotate"),
+                 bag_bootstrap    = getOption("megb.bag_bootstrap"),
                  uncertainty      = c("bootstrap", "simulation"),
                  psu              = NULL,
                  ...) {
@@ -720,7 +726,8 @@ megb <- function(fixed,
   }
   uncertainty     <- match.arg(uncertainty)
   tune_bags       <- match.arg(tune_bags, c("chosen", "finalists"))
-  bag_bootstrap   <- match.arg(bag_bootstrap, c("rotate", "all"))
+  bag_bootstrap   <- if (is.null(bag_bootstrap)) { if (tune_bags == "finalists") "rotate" else "first" } else
+                       match.arg(bag_bootstrap, c("first", "rotate", "all"))
   if (tune_bags == "finalists" && uncertainty == "simulation")
     stop("tune_bags = \"finalists\" needs uncertainty = \"bootstrap\" so far. The simulation ",
          "draws build on one run of the EM.")

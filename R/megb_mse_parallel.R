@@ -175,15 +175,15 @@ Set R_LIBS / R_PROFILE_USER so that the workers see the same library first.", ca
   lapply(res, function(r) { r$fail <- NULL; r })
 }
 
-# ── tune_bags = "finalists": every run of the EM in the leaves_only bootstrap ──────────────
-# With megb(tune_bags = "finalists") each run (bag) of the point fit's EM has its own tuned setting, and the point estimate
-# averages the runs. A replicate then follows the same assignment. With bag_bootstrap = "rotate" (default) replicate i uses
-# run ((i - 1) mod n_bag) + 1 only, at the cost of a single-run bootstrap. With "all", for every run it refreshes that run's trees (the last kept
-# iterate's full booster and fold models, as the default refreshes the first run's) on y*, fits that run's random effect from
-# its fold models' out-of-fold residuals, and the runs are combined as the point estimate combines them. The booster parts and
-# the random effects are averaged over the runs, the variance components too (the fit's sigma_u^2 and sigma_e^2 are member
-# averages), and the back transformation is applied after averaging. Without tune_bags = "finalists" none of this runs.
-
+# ── bag_bootstrap "rotate" / "all", or tune_bags = "finalists": the runs of the EM in the leaves_only bootstrap ──────────
+# The point fit's n_bag runs (bags) of the EM each draw their own folds, and with megb(tune_bags = "finalists") each has its
+# own tuned setting. The point estimate averages the runs. With bag_bootstrap = "rotate" replicate i uses run
+# ((i - 1) mod n_bag) + 1 only, at the cost of a single-run bootstrap; "first" uses run 1 (as the default path does). With
+# "all", for every run it refreshes that run's trees (the last kept iterate's full booster and fold models) on y*, fits that
+# run's random effect from its fold models' out-of-fold residuals, and the runs are combined as the point estimate combines
+# them. The booster parts and the random effects are averaged over the runs, the variance components too (the fit's
+# sigma_u^2 and sigma_e^2 are member averages), and the back transformation is applied after averaging. With "chosen" and
+# bag_bootstrap = "first" (the default) none of this runs.
 # The per-run pieces the replicate needs, built once per fit. fit: the fastmegb fit (megb_model$megb_fit).
 .megb_bag_boot_setup <- function(fit, X_smp_mat, X_pop_mat, sort_smp, d_smp, pop_dom_idx, domains, pw_pop,
                                  use_leaf, cfp, cfu, gradient_params) {
@@ -196,7 +196,7 @@ Set R_LIBS / R_PROFILE_USER so that the workers see the same library first.", ca
     nr <- if (inherits(ob, "megb_forest")) NA_integer_
           else if (!is.null(refresh_n)) as.integer(refresh_n)
           else tryCatch(xgboost::xgb.get.num.boosted.rounds(ob), error = function(e) {
-            p <- fit$bag_params[[b]]; n <- if (!is.null(p$nrounds)) p$nrounds else p$nround
+            p <- if (!is.null(fit$bag_params)) fit$bag_params[[b]] else fit$params; n <- if (!is.null(p$nrounds)) p$nrounds else p$nround
             if (is.null(n)) stop("Could not determine original nrounds for refresh.")
             n
           })
@@ -225,8 +225,8 @@ Set R_LIBS / R_PROFILE_USER so that the workers see the same library first.", ca
          error_sd_boot = NA_real_, ran_eff_sd_boot = NA_real_, em_iterations = NA_integer_, fail = msg)
   }
   y_i <- y_star_smp[, i]
-  # bag_bootstrap = "rotate": replicate i uses run ((i - 1) mod n_bag) + 1 only; "all": every run, averaged
-  runs <- if (isTRUE(S$bag_rotate)) ((i - 1L) %% length(S$bags)) + 1L else seq_along(S$bags)
+  # bag_bootstrap = "rotate": replicate i uses run ((i - 1) mod n_bag) + 1 only; "all": every run, averaged; "first": run 1
+  runs <- switch(S$bag_mode, rotate = ((i - 1L) %% length(S$bags)) + 1L, all = seq_along(S$bags), first = 1L)
   parts <- vector("list", length(runs))
   for (j in seq_along(runs)) {
     b <- runs[j]

@@ -32,7 +32,7 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
                      em_combine = "average",
                      uncertainty = "bootstrap",
                      psu = NULL,
-                     bag_bootstrap = "rotate",
+                     bag_bootstrap = "first",
                      ...) {
   # boot_synthetic = TRUE (MEGB_BOOT_FIX_PREREG_v8_final.md, option A): also return, for every replicate, the cross-fitted SYNTHETIC area prediction on the
   # reporting scale (booster part only, no area effect, the back-transform of an unsampled area), so that the MSE of the synthetic prediction of the sampled
@@ -632,9 +632,10 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
                                    pw_pop, .use_leaf, predict = .cfp,
                                    predict_unsampled = .cfu)
 
-      # megb(tune_bags = "finalists"): every run of the EM has its own setting, and each replicate refreshes and averages
-      # all runs as the point estimate does (.megb_leaf_rep_bags(), megb_mse_parallel.R). Otherwise nothing here changes.
-      if (!is.null(model$megb_fit$bag_params)) {
+      # megb(tune_bags = "finalists") or bag_bootstrap "rotate"/"all": the replicates use the runs of the EM (each with its
+      # own folds, and with "finalists" its own setting) as bag_bootstrap says (.megb_leaf_rep_bags(), megb_mse_parallel.R).
+      # With "chosen" and bag_bootstrap = "first" (the default) nothing here changes.
+      if (!is.null(model$megb_fit$bag_params) || !identical(bag_bootstrap, "first")) {
         if (collect_diag) warning("options(povmap.leaves_only.diag_env) is not filled with tune_bags = \"finalists\".", call. = FALSE)
         lmm_formula_lean <- lmm_formula; environment(lmm_formula_lean) <- globalenv()
         S <- list(bags = .megb_bag_boot_setup(model$megb_fit, X_smp_mat, X_pop_mat, sort_smp,
@@ -646,7 +647,7 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
                   ErrorTolerance = ErrorTolerance, unit_pred_smp = unit_pred_smp, gb_smp = gb_smp, newdat_d = newdat_d,
                   pop_dom_idx = pop_dom_idx, pw_pop = pw_pop, corrected_bt = corrected_bt, domains = domains,
                   boot_synthetic = boot_synthetic, benchmark_fn = benchmark_fn, bm_target = bm_target, smp_data = smp_data,
-                  bag_rotate = !identical(bag_bootstrap, "all"),
+                  bag_mode = bag_bootstrap,
                   opt_em = getOption("povmap.leaves_only.em", FALSE), opt_em_start = getOption("povmap.leaves_only.em_start", "fit"))
         if (!is.null(bootstrap_cores) && bootstrap_cores > 1) {
           message("leaves_only bootstrap: ", B, " replicates over ", length(S$bags), " runs of the EM on ", bootstrap_cores, " workers")
@@ -857,8 +858,11 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
 
   # ── Else: full refit (legacy path, both GB and LMM each iteration) ──────────
   my_estim_f <- function(x, i = 1L) {
-    # tune_bags = "finalists": every run's setting ("all"), or replicate i's run only ("rotate")
-    .bp <- if (is.null(.bag_params) || !.bag_rotate) .bag_params else .bag_params[((i - 1L) %% length(.bag_params)) + 1L]
+    # tune_bags = "finalists": every run's setting ("all"), replicate i's run only ("rotate") or the first ("first").
+    # "chosen": one run (it draws new folds in each replicate), or with "all" the point fit's n_bag runs.
+    .bp <- if (is.null(.bag_params)) NULL
+           else switch(.bag_mode, all = .bag_params, first = .bag_params[1L],
+                       rotate = .bag_params[((i - 1L) %% length(.bag_params)) + 1L])
     model_boot <- .megb_point_fit(
       Y                = x$y_star,
       X                = x[, .cov_names, drop = FALSE],
@@ -877,7 +881,7 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
       em_stop          = .em_stop,
       em_combine       = .em_combine,
       # one run of the EM per replicate, or with tune_bags = "finalists" the point fit's runs with their settings
-      n_bag            = if (is.null(.bp)) 1L else length(.bp),
+      n_bag            = if (!is.null(.bp)) length(.bp) else if (identical(.bag_mode, "all")) .n_bag else 1L,
       bag_params       = .bp
     )
 
@@ -964,7 +968,8 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
       .em_stop         = em_stop,
       .em_combine      = em_combine,
       .bag_params      = model$megb_fit$bag_params,
-      .bag_rotate      = !identical(bag_bootstrap, "all")
+      .bag_mode        = bag_bootstrap,
+      .n_bag           = max(1L, length(model$megb_fit$bag_iterations))
     ),
     parent = getNamespace("povmap")
   )

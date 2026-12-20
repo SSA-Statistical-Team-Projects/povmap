@@ -75,6 +75,27 @@ test_that("tune_bags = \"finalists\" with the full refit runs every setting in e
   }
 })
 
+test_that("bag_bootstrap with tune_bags = \"chosen\": first is the default, rotate and all use the other runs", {
+  skip_on_cran()
+  for (leaf in c(TRUE, FALSE)) {
+    a <- tb_fit(3, "chosen", leaf = leaf)
+    f <- tb_fit(3, "chosen", leaf = leaf, bag_bootstrap = "first")    # through the per-run path, run 1 only
+    expect_identical(f$ind, a$ind)
+    expect_equal(f$var, a$var, tolerance = 1e-12); expect_equal(f$CI, a$CI, tolerance = 1e-12)
+    for (bb in c("rotate", "all")) {
+      r <- tb_fit(3, "chosen", leaf = leaf, bag_bootstrap = bb)
+      expect_identical(r$ind, a$ind)
+      expect_true(all(is.finite(r$var$Mean)) && !isTRUE(all.equal(r$var$Mean, a$var$Mean)))
+    }
+  }
+  # full refit: "rotate" and "first" are the default refit (one run, new folds), "all" refits n_bag runs
+  a <- tb_fit(2, "chosen", refit = "full")
+  r <- tb_fit(2, "chosen", refit = "full", bag_bootstrap = "rotate")
+  expect_identical(r$var, a$var)
+  g <- tb_fit(2, "chosen", refit = "full", bag_bootstrap = "all")
+  expect_true(all(is.finite(g$var$Mean)) && !isTRUE(all.equal(g$var$Mean, a$var$Mean)))
+})
+
 test_that("tune_bags = \"finalists\" stops with uncertainty = \"simulation\"", {
   d <- tb_data()
   expect_error(povmap::megb(fixed = y ~ x1 + x2, smp_data = d$smp, pop_data = d$pop, domains = "dom",
