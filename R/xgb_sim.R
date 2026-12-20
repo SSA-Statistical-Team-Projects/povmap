@@ -8,7 +8,7 @@
 #     and the leaf values of every booster are refreshed on the resample with xgboost's "refresh" updater (the
 #     trees keep their shapes). A sampled area's fixed part comes from the fold booster that held its area out,
 #     so that it carries none of the area's own effect. An unsampled area's comes from the point fit's boosters
-#     (all n_bag of them). Each draw is the point prediction plus (refresh on the resample minus refresh on the
+#     (the first booster only when n_bag > 1, since 1.0.8.9031: bagging applies to the point estimate). Each draw is the point prediction plus (refresh on the resample minus refresh on the
 #     original sample), so a refresh that merely recomputes the leaves on all rows adds no shift.
 #  2. draws the variance components on a resample of whole sampled areas, by maximum likelihood, from the
 #     out-of-fold residuals under the drawn fixed part. With ea_noise_var the model is that of the J3 bootstrap,
@@ -58,7 +58,7 @@
                      xgb_model = bst, verbose = 0)
 }
 
-# Setup, once per fit. boosters: the point fit's xgboost boosters (a list, n_bag of them). X_smp, y_t, w_train:
+# Setup, once per fit. boosters: a list of the point fit's xgboost boosters (xgb() passes the first one only). X_smp, y_t, w_train:
 # the training rows, transformed outcome and training weights of the point fit. dom_smp, cell_smp: each row's
 # domain and census cell. X_pop, dom_pop, cell_pop, pw_pop: the census cells. hat_pop: the point fit's
 # (bagged) cell predictions on the model scale. s2: per-row EA noise variance or NULL. psu: per-row PSU id or NULL.

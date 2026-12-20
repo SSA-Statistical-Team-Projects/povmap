@@ -598,7 +598,8 @@ ht_var_weighted_mean <- function(y, w, g) {
 #'   rounds the boosters differ only through \code{subsample} and the column sampling, and with
 #'   LightGBM also through the random thresholds of \code{extra_trees}. The random-number stream is
 #'   put back after the first booster, so the draws that follow are those of \code{n_bag = 1}. As in
-#'   \code{megb()}, the bootstrap refits and the fold fits of the out-of-fold pools use one booster.
+#'   \code{megb()}, the bootstrap refits, the fold fits of the out-of-fold pools and the leaf refreshes of
+#'   \code{bootstrap_method = "simulation"} use one booster (the first), so bagging changes the point estimate only.
 #'   The point fit takes about \code{n_bag} times as long.
 #' @param early_stopping_rounds \code{NULL} (the default) trains every booster for \code{nrounds}
 #'   rounds, as in earlier versions. A whole number chooses the number of rounds of each booster by
@@ -1757,7 +1758,8 @@ xgb <- function(fixed,
     s2 <- if (is.null(ea_noise_var)) NULL else if (is.character(ea_noise_var)) as.numeric(fwk$smp_data[[ea_noise_var]]) else
       rep(as.numeric(ea_noise_var), nrow(fwk$smp_data))
     if (!is.null(s2) && (anyNA(s2) || any(s2 < 0))) stop("ea_noise_var must be non-negative, without NA.", call. = FALSE)
-    bsts <- if (inherits(gb_fit, "povmap_gb")) gb_fit$models else list(gb_fit)
+    ## the draws refresh the first booster only: bagging (n_bag > 1) applies to the point estimate, as in megb()
+    bsts <- if (inherits(gb_fit, "povmap_gb")) gb_fit$models[1] else list(gb_fit)
     S <- .megb_with_seed(if (is.null(seed)) sample.int(.Machine$integer.max, 1L) else as.integer(seed) + 104729L,
       .xgb_sim_setup(bsts, params, nrounds, X_smp_xgb, transform_outcome(sub_domains_direct$outcome)$y, w_train, w_dom,
                      dom_s, sub_domains_direct[[sub_domains]], X_pop_xgb, sp[[fwk$domains]], sp[[fwk$sub_domains]],

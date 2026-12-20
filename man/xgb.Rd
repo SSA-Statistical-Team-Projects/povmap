@@ -525,7 +525,8 @@ averages runs that differ in their random cross-validation folds. With xgboost a
 rounds the boosters differ only through \code{subsample} and the column sampling, and with
 LightGBM also through the random thresholds of \code{extra_trees}. The random-number stream is
 put back after the first booster, so the draws that follow are those of \code{n_bag = 1}. As in
-\code{megb()}, the bootstrap refits and the fold fits of the out-of-fold pools use one booster.
+\code{megb()}, the bootstrap refits, the fold fits of the out-of-fold pools and the leaf refreshes of
+\code{bootstrap_method = "simulation"} use one booster (the first), so bagging changes the point estimate only.
 The point fit takes about \code{n_bag} times as long.}
 
 \item{early_stopping_rounds}{\code{NULL} (the default) trains every booster for \code{nrounds}
