@@ -32,6 +32,7 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
                      em_combine = "average",
                      uncertainty = "bootstrap",
                      psu = NULL,
+                     bag_bootstrap = "rotate",
                      ...) {
   # boot_synthetic = TRUE (MEGB_BOOT_FIX_PREREG_v8_final.md, option A): also return, for every replicate, the cross-fitted SYNTHETIC area prediction on the
   # reporting scale (booster part only, no area effect, the back-transform of an unsampled area), so that the MSE of the synthetic prediction of the sampled
@@ -645,6 +646,7 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
                   ErrorTolerance = ErrorTolerance, unit_pred_smp = unit_pred_smp, gb_smp = gb_smp, newdat_d = newdat_d,
                   pop_dom_idx = pop_dom_idx, pw_pop = pw_pop, corrected_bt = corrected_bt, domains = domains,
                   boot_synthetic = boot_synthetic, benchmark_fn = benchmark_fn, bm_target = bm_target, smp_data = smp_data,
+                  bag_rotate = !identical(bag_bootstrap, "all"),
                   opt_em = getOption("povmap.leaves_only.em", FALSE), opt_em_start = getOption("povmap.leaves_only.em_start", "fit"))
         if (!is.null(bootstrap_cores) && bootstrap_cores > 1) {
           message("leaves_only bootstrap: ", B, " replicates over ", length(S$bags), " runs of the EM on ", bootstrap_cores, " workers")
@@ -854,7 +856,9 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
   }
 
   # ── Else: full refit (legacy path, both GB and LMM each iteration) ──────────
-  my_estim_f <- function(x) {
+  my_estim_f <- function(x, i = 1L) {
+    # tune_bags = "finalists": every run's setting ("all"), or replicate i's run only ("rotate")
+    .bp <- if (is.null(.bag_params) || !.bag_rotate) .bag_params else .bag_params[((i - 1L) %% length(.bag_params)) + 1L]
     model_boot <- .megb_point_fit(
       Y                = x$y_star,
       X                = x[, .cov_names, drop = FALSE],
@@ -873,8 +877,8 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
       em_stop          = .em_stop,
       em_combine       = .em_combine,
       # one run of the EM per replicate, or with tune_bags = "finalists" the point fit's runs with their settings
-      n_bag            = if (is.null(.bag_params)) 1L else length(.bag_params),
-      bag_params       = .bag_params
+      n_bag            = if (is.null(.bp)) 1L else length(.bp),
+      bag_params       = .bp
     )
 
     # Each replicate predicts as the point estimate does, from the replicate
@@ -959,7 +963,8 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
       .fold_pred       = identical(predict_sampled, "crossfit") || identical(predict_unsampled, "foldmean"),
       .em_stop         = em_stop,
       .em_combine      = em_combine,
-      .bag_params      = model$megb_fit$bag_params
+      .bag_params      = model$megb_fit$bag_params,
+      .bag_rotate      = !identical(bag_bootstrap, "all")
     ),
     parent = getNamespace("povmap")
   )
@@ -977,7 +982,7 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
   my_rep_f <- function(i) {
     op <- options(fastmegb.portable = .portable)
     on.exit(options(op))
-    .megb_with_seed(.rep_seeds[i], .estim_f(.boots_sample[[i]]))
+    .megb_with_seed(.rep_seeds[i], .estim_f(.boots_sample[[i]], i))
   }
   environment(my_rep_f) <- list2env(list(.rep_seeds = rep_seeds, .estim_f = my_estim_f,
                                          .boots_sample = boots_sample,

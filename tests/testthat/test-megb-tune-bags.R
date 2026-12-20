@@ -13,7 +13,7 @@ tb_data <- function() {
   smp$wt <- runif(nrow(smp), 0.5, 2)
   list(pop = pop, smp = smp)
 }
-tb_fit <- function(n_bag, tune_bags = NULL, cores = 0, refit = "leaves_only", leaf = TRUE) {
+tb_fit <- function(n_bag, tune_bags = NULL, cores = 0, refit = "leaves_only", leaf = TRUE, bag_bootstrap = NULL) {
   d <- tb_data()
   o <- options(povmap.leaves_only.leaf_aggregate = leaf, fastmegb.tune_cores = 1); on.exit(options(o))
   args <- list(fixed = y ~ x1 + x2, smp_data = d$smp, smp_weights = "wt", pop_data = d$pop[, c("dom", "x1", "x2", "w")],
@@ -22,6 +22,7 @@ tb_fit <- function(n_bag, tune_bags = NULL, cores = 0, refit = "leaves_only", le
                gradient_params = list(nrounds = 60, nthread = 1),
                tune_grid = fastmegb::megb_tune_grid(max_depth = c(1, 2, 3), min_child_weight = c(1, 10)))
   if (!is.null(tune_bags)) args$tune_bags <- tune_bags
+  if (!is.null(bag_bootstrap)) args$bag_bootstrap <- bag_bootstrap
   suppressMessages(suppressWarnings(do.call(povmap::megb, args)))
 }
 
@@ -48,14 +49,19 @@ test_that("tune_bags = \"finalists\" fits each run with a finalist and the boots
   expect_identical(vapply(bp, `[[`, 0, "max_depth"), tu$bags$max_depth)
   expect_true(nrow(f$var) == nrow(f$ind) && all(is.finite(f$var$Mean)) && all(f$var$Mean > 0))
   expect_false(isTRUE(all.equal(f$ind$Mean, tb_fit(3)$ind$Mean)))
+  # "all" refreshes every run in each replicate: same point estimate, different bootstrap
+  g <- tb_fit(3, "finalists", bag_bootstrap = "all")
+  expect_identical(g$ind, f$ind)
+  expect_true(all(is.finite(g$var$Mean)) && all(g$var$Mean > 0))
+  expect_false(isTRUE(all.equal(g$var, f$var)))
 })
 
 test_that("with one run, the finalists bootstrap path gives the default bootstrap", {
   skip_on_cran()
   # n_bag = 1: run 1 is the chosen setting, so the per-run replicate must reproduce the single-run replicate
-  for (leaf in c(TRUE, FALSE)) {
+  for (leaf in c(TRUE, FALSE)) for (bb in c("rotate", "all")) {
     a <- tb_fit(1, "chosen", leaf = leaf)
-    f <- tb_fit(1, "finalists", leaf = leaf)
+    f <- tb_fit(1, "finalists", leaf = leaf, bag_bootstrap = bb)
     expect_identical(f$ind, a$ind)
     expect_equal(f$var, a$var, tolerance = 1e-12); expect_equal(f$CI, a$CI, tolerance = 1e-12)
   }
@@ -63,8 +69,10 @@ test_that("with one run, the finalists bootstrap path gives the default bootstra
 
 test_that("tune_bags = \"finalists\" with the full refit runs every setting in each replicate", {
   skip_on_cran()
-  f <- tb_fit(2, "finalists", refit = "full")
-  expect_true(nrow(f$var) == nrow(f$ind) && all(is.finite(f$var$Mean)))
+  for (bb in c("rotate", "all")) {
+    f <- tb_fit(2, "finalists", refit = "full", bag_bootstrap = bb)
+    expect_true(nrow(f$var) == nrow(f$ind) && all(is.finite(f$var$Mean)))
+  }
 })
 
 test_that("tune_bags = \"finalists\" stops with uncertainty = \"simulation\"", {

@@ -177,7 +177,8 @@ Set R_LIBS / R_PROFILE_USER so that the workers see the same library first.", ca
 
 # ── tune_bags = "finalists": every run of the EM in the leaves_only bootstrap ──────────────
 # With megb(tune_bags = "finalists") each run (bag) of the point fit's EM has its own tuned setting, and the point estimate
-# averages the runs. A replicate then follows the same assignment. For every run it refreshes that run's trees (the last kept
+# averages the runs. A replicate then follows the same assignment. With bag_bootstrap = "rotate" (default) replicate i uses
+# run ((i - 1) mod n_bag) + 1 only, at the cost of a single-run bootstrap. With "all", for every run it refreshes that run's trees (the last kept
 # iterate's full booster and fold models, as the default refreshes the first run's) on y*, fits that run's random effect from
 # its fold models' out-of-fold residuals, and the runs are combined as the point estimate combines them. The booster parts and
 # the random effects are averaged over the runs, the variance components too (the fit's sigma_u^2 and sigma_e^2 are member
@@ -224,8 +225,11 @@ Set R_LIBS / R_PROFILE_USER so that the workers see the same library first.", ca
          error_sd_boot = NA_real_, ran_eff_sd_boot = NA_real_, em_iterations = NA_integer_, fail = msg)
   }
   y_i <- y_star_smp[, i]
-  parts <- vector("list", length(S$bags))
-  for (b in seq_along(S$bags)) {
+  # bag_bootstrap = "rotate": replicate i uses run ((i - 1) mod n_bag) + 1 only; "all": every run, averaged
+  runs <- if (isTRUE(S$bag_rotate)) ((i - 1L) %% length(S$bags)) + 1L else seq_along(S$bags)
+  parts <- vector("list", length(runs))
+  for (j in seq_along(runs)) {
+    b <- runs[j]
     bg <- S$bags[[b]]; CFB <- bg$CFB
     em <- tryCatch(
       .megb_leaf_em(CFB, X_smp_mat, X_pop_mat, y_i, w_ref, S$fit_data, S$lmm_formula, S$lmm_w,
@@ -258,7 +262,7 @@ Set R_LIBS / R_PROFILE_USER so that the workers see the same library first.", ca
     if (is.null(lmer_boot)) return(empty(paste0("no random-effect fit at iter ", i, ", run ", b)))
     re_per_d <- stats::predict(lmer_boot, newdata = newdat_d, allow.new.levels = TRUE)
     vc <- as.data.frame(lme4::VarCorr(lmer_boot))
-    parts[[b]] <- list(
+    parts[[j]] <- list(
       LM = LM, gb_pop = gb_pop_boot,
       u_d = as.numeric(re_per_d) - as.numeric(lme4::fixef(lmer_boot))[1],
       s2u = vc$vcov[1], s2e = stats::sigma(lmer_boot)^2, iter = em$iterations,
