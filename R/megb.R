@@ -1211,7 +1211,7 @@ megb <- function(fixed,
   bench_star <- NULL
   if (bench_target == "truth" && mse) {
     dom_lab   <- as.character(fwk$pop_data[[domains]])
-    dom_u     <- sort(unique(dom_lab))   # sorted, not first-appearance: the draws are assigned to groups in this order, so they must not depend on the row order of pop_data (as in .megb_perturb_bench)
+    dom_u     <- .megb_sort(unique(dom_lab))   # sorted, not first-appearance: the draws are assigned to groups in this order, so they must not depend on the row order of pop_data (as in .megb_perturb_bench)
     dom_group <- stats::setNames(as.character(fwk$pop_data[[benchmark_level]][match(dom_u, dom_lab)]), dom_u)
     dom_w     <- tapply(as.numeric(fwk$pop_data[[fwk$pop_weights]]), dom_lab, sum)
     # Only the groups with a target in the real fit get a replicate target. benchmark_xgb_level leaves the others
