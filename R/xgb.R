@@ -2046,6 +2046,10 @@ xgb <- function(fixed,
     }
     for (cl in intersect(c("Lower", "Upper", "Lower_bench", "Upper_bench"), names(result$CI)))
       result$CI[[cl]] <- .clip_values(result$CI[[cl]], area_clip)
+    ## configuration averaging: each configuration's estimate is clipped as the average is
+    if (!is.null(result$ind_by_config))
+      for (cl in grep("^Mean_config", names(result$ind_by_config), value = TRUE))
+        result$ind_by_config[[cl]] <- .clip_values(result$ind_by_config[[cl]], area_clip)
     info <- list(setting = clip, bounds = area_clip, areas = .clip_table(raw[intersect(c("Mean", "Mean_bench"), names(raw))], area_clip))
     if (!is.null(raw$Mean_bench))
       info$bench_gap <- .clip_bench_gap(dom, raw$Mean_bench, result$ind$Mean_bench, fwk, benchmark_level)

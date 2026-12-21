@@ -1,3 +1,9 @@
+# povmap 1.0.8.9040 (development): clip also covers CI_bench, the crossfit table and recomputed intervals
+
+* **Fix.** With `clip` (default `"auto"`, 1.0.8.9036), `megb()` clipped the benchmarked bounds in `CI` (`Lower_bench`, `Upper_bench`) but returned `CI_bench` unclipped. `CI_bench` now holds the same clipped bounds. Nigeria found this. Its delivered bounds were right, because its release step clips them.
+* A check of every other returned estimate and bound found three more that were missed and are now clipped: the estimates in `crossfit$ind` with `predict_sampled = "crossfit"` (`Mean`, `Mean_full`, `Mean_crossfit`, `Mean_foldmean`), the bounds that `megb_recompute_uncertainty()` rebuilds (with the fit's `clip$bounds`), and each configuration's estimate in `xgb()`'s `ind_by_config`. `ind_bench`, `var`, `var_bench`, the simulation draws in `boot_diag` and `xgb()`'s `replicates` were already consistent. The bootstrap truth, `boot_diag$synthetic`, the replicates behind `Var_bench_unperturbed` and the mdn replicates stay unclipped, as documented.
+* With `clip = FALSE` nothing changes.
+
 # povmap 1.0.8.9039 (development): ebp() checks sample domains after na.rm
 
 * With `na.rm = TRUE`, `ebp()` checked that every sample domain is in the population before rows with missing values were dropped. A sample row that `na.rm` drops anyway, in a domain outside the population, therefore stopped the call. The check now runs on the rows the model uses, after the missing values are dropped. It also catches a sample domain whose population rows all have missing covariates, which used to fail later with a less clear error. With `na.rm = FALSE` nothing changes.
