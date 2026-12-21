@@ -58,6 +58,8 @@ megb(
   tune_cores = NULL,
   clip = FALSE,
   n_bag = getOption("megb.n_bag", 5L),
+  tune_bags = getOption("megb.tune_bags", "chosen"),
+  bag_bootstrap = getOption("megb.bag_bootstrap"),
   uncertainty = c("bootstrap", "simulation"),
   psu = NULL,
   ...
@@ -501,6 +503,37 @@ one run per replicate. Its MSE is therefore that of a single run, which approxim
 of the averaged estimate and likely overstates it slightly, since averaging lowers the
 variance. \code{n_bag = 1} gives the results of earlier versions exactly. Needs fastmegb
 from 15 Dec 2026 when above 1. xgboost only.}
+
+\item{tune_bags}{which tuned settings the \code{n_bag} runs of the EM use. \code{"chosen"} (default,
+\code{getOption("megb.tune_bags", "chosen")}) fits every run with the setting the tuner chose,
+as before. \code{"finalists"} (opt-in, from 20 Dec 2026) gives the runs the tuner's finalists,
+the settings scored on every outer fold of every split (with the default search the reference
+and the 4 best on the first split), ordered with the chosen setting first and the others by
+their cross-validation score. Run 1 gets the first, run 2 the second, and so on, starting
+again from the chosen setting when there are fewer finalists than runs. The estimate then
+averages over the finalists with equal weight, so it depends less on which setting the tuning
+folds happen to favour. The bootstrap uses the runs' settings as set by \code{bag_bootstrap}
+(by default \code{"all"}).
+Each run's setting is
+recorded in \code{megb_model$tune$bags}. Needs \code{tune = TRUE} (otherwise every run uses
+\code{gradient_params}, with a message), a fastmegb with \code{megb_tune_bags()}, and
+\code{uncertainty = "bootstrap"}.}
+
+\item{bag_bootstrap}{how the bootstrap replicates use the \code{n_bag} runs of the EM. Each run
+draws its own cross-validation folds (and with \code{tune_bags = "finalists"} has its own
+setting), and the point estimate averages the runs. \code{"first"} refreshes the first run's
+trees only in every replicate, as before. \code{"rotate"} gives replicate \code{b} the run
+\code{((b - 1) mod n_bag) + 1}: the \code{"leaves_only"} bootstrap refreshes that run's trees
+only, and the full refit fits that run's setting only. Each replicate costs what it costs with \code{"first"}, but the one-time setup covers every run, and
+the replicates spread evenly over the runs, so the MSE averages over their folds (and
+settings) instead of resting on one run's folds. Each replicate is still a single-run
+estimate, so the MSE is that of one run and likely overstates the MSE of the average slightly.
+\code{"all"} refreshes (or refits) every run in every replicate and averages them as the point
+estimate does, so the MSE is that of the estimator. On a census of 1 million rows (B = 20, fastmegb with megb_leaf_aggregate()) a whole run took 434 s with
+\code{"first"}, 451 s with \code{"rotate"} and 459 s with \code{"all"}. \code{NULL} (default, \code{getOption("megb.bag_bootstrap")}) means \code{"all"} (from
+21 Dec 2026, David; \code{"first"} gives the earlier results). With
+\code{tune_bags = "chosen"} the full refit draws new folds in every replicate already, so there
+only \code{"all"} changes it (\code{n_bag} runs per replicate).}
 
 \item{uncertainty}{one of \code{"bootstrap"} (default) or \code{"simulation"} (opt-in, from
 17 Dec 2026). \code{"bootstrap"} is the parametric bootstrap set by \code{bootstrap_refit}

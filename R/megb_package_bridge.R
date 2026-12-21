@@ -207,7 +207,7 @@ predict.povmap_ri <- function(object, newdata = NULL, allow.new.levels = TRUE, .
 .megb_point_fit <- function(Y, X, data, dom_name, cov_names, gradient_params, gbm_engine,
                             weights, cv_folds, early_stopping, cv_nfold, keep_fold_models,
                             em_maxit, em_tol, em_stop = "plateau", em_combine = "average",
-                            n_bag = 1L, ...) {
+                            n_bag = 1L, bag_params = NULL, ...) {
   if (!.megb_fm_engine(gbm_engine) && !identical(as.integer(n_bag), 1L))
     stop("n_bag > 1 is implemented for gbm_engine = \"lightgbm\" and \"xgboost\" only.", call. = FALSE)
   if (!.megb_fm_engine(gbm_engine))
@@ -219,8 +219,15 @@ predict.povmap_ri <- function(object, newdata = NULL, allow.new.levels = TRUE, .
                      keep_fold_models = keep_fold_models, cv_nfold = cv_nfold, ...))
   ctl <- .megb_control(cv_folds, early_stopping, cv_nfold, keep_fold_models,
                        em_maxit, em_tol, em_stop, em_combine, n_bag, engine = gbm_engine)
-  fit <- fastmegb::megb_fit(Y, data.matrix(X), data[[dom_name]], weights = weights,
-                        params = gradient_params, control = ctl, seed = NULL)
+  # bag_params (tune_bags = "finalists"): the settings of each run of the EM. Without
+  # them the call is the one of earlier versions.
+  fit <- if (is.null(bag_params))
+    fastmegb::megb_fit(Y, data.matrix(X), data[[dom_name]], weights = weights,
+                       params = gradient_params, control = ctl, seed = NULL)
+  else
+    fastmegb::megb_fit(Y, data.matrix(X), data[[dom_name]], weights = weights,
+                       params = gradient_params, control = ctl, seed = NULL,
+                       bag_params = bag_params)
   # The single-iterate fields are those of the last kept iterate of the first run
   # of the EM. With n_bag > 1 the bootstrap builds on that run only.
   last <- .megb_first_run_last(fit)
@@ -303,6 +310,34 @@ predict.povmap_ri <- function(object, newdata = NULL, allow.new.levels = TRUE, .
   }
   list(unit_pred_smp = fit$gb_smp + re_smp, gb_smp = fit$gb_smp,
        unit_preds = unit_preds, crossfit = crossfit)
+}
+
+# The settings of each run of the EM after tuning (megb(tune_bags = )). Returns NULL when
+# no tuning result can give them (tuning off, failed or skipped), with a message under
+# "finalists". Otherwise a list of n_bag parameter lists from fastmegb::megb_tune_bags(),
+# the chosen setting first, with attribute "record": a data frame of the run and its
+# setting. Under "chosen" every row of the record is the chosen setting.
+.megb_tune_bag_params <- function(tune_result, tune_bags, n_bag, gbm_engine) {
+  fin <- identical(tune_bags, "finalists")
+  if (is.null(tune_result) || isTRUE(tune_result$failed) || !.megb_fm_engine(gbm_engine)) {
+    if (fin) message("tune_bags = \"finalists\" needs a tuning result (tune = TRUE), so every run of the EM ",
+                     "uses the same parameters.")
+    return(NULL)
+  }
+  if (!("megb_tune_bags" %in% getNamespaceExports("fastmegb"))) {
+    if (fin) stop("tune_bags = \"finalists\" needs a fastmegb version with megb_tune_bags() ",
+                  "(20 Dec 2026 or later).", call. = FALSE)
+    return(NULL)
+  }
+  bp <- fastmegb::megb_tune_bags(tune_result, n_bag)
+  rec <- attr(bp, "settings")
+  if (!fin) {
+    rec <- rec[rep(1L, n_bag), , drop = FALSE]
+    rec$bag <- seq_len(n_bag)
+    rownames(rec) <- NULL
+  }
+  attr(bp, "record") <- rec
+  bp
 }
 
 # The last kept iterate of the first run of the EM of a fastmegb fit (fastmegb
