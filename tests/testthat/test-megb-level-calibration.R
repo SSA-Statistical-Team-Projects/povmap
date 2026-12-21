@@ -13,8 +13,11 @@ testthat::skip_if_not_installed("fastmegb")
   smp$wt <- runif(nrow(smp), 0.5, 2); rownames(smp) <- NULL
   list(pop = pop[, c("dom", "x1", "x2", "w")], smp = smp)
 }
-.lc_fit <- function(M, ..., tr = "no", pw = NULL, synth = TRUE, ps = "crossfit", pu = "foldmean", mse_type = "var")
-  suppressMessages(suppressWarnings(povmap::megb(fixed = y ~ x1 + x2, smp_data = M$smp, smp_weights = "wt", pop_data = M$pop, pop_weights = pw, domains = "dom",
+# The hand calculations below read the single-run replicate internals (options(povmap.leaves_only.diag_env)), which only
+# bag_bootstrap = "first" fills, so the fits pin it (the default is "all" since 21 Dec 2026). The last test checks that
+# the per-run path ("all") gives the same synthetic block with one run.
+.lc_fit <- function(M, ..., tr = "no", pw = NULL, synth = TRUE, ps = "crossfit", pu = "foldmean", mse_type = "var", bb = "first")
+  suppressMessages(suppressWarnings(povmap::megb(bag_bootstrap = bb, fixed = y ~ x1 + x2, smp_data = M$smp, smp_weights = "wt", pop_data = M$pop, pop_weights = pw, domains = "dom",
     transformation = tr, mse = TRUE, B = 6, na.rm = FALSE, seed = 5, cv_nfold = 3, gradient_params = list(eta = 0.3, max_depth = 2, subsample = 1, nrounds = 25),
     predict_sampled = ps, predict_unsampled = pu, bootstrap_refit = "leaves_only", mse_type = mse_type, boot_synthetic = synth, ...)))
 
@@ -167,4 +170,15 @@ test_that("megb_level_calibration works on a real fit; sampled areas unchanged; 
   expect_true(is.finite(r$kappa)); expect_equal(tb$MSE_D[tb$sampled], tb$MSE_legacy[tb$sampled]); expect_equal(tb$MSE_D[!tb$sampled], r$kappa * tb$MSE_legacy[!tb$sampled])
   rv <- megb_level_calibration(f, dir, which = "unbench", mse_type = "var"); u <- !rv$table$sampled
   expect_equal(rv$table$Upper_D[u] - rv$table$Mean[u], sqrt(rv$kappa) * (rv$table$Upper_legacy[u] - rv$table$Mean[u]), tolerance = 1e-10)
+})
+
+test_that("bag_bootstrap = \"all\" with one run gives the single-run synthetic block, and with several runs a finite one", {
+  skip_if_not_installed("xgboost"); M <- .lc_data()
+  for (tr in c("no", "log")) {
+    a <- .lc_fit(M, tr = tr, pw = "w", n_bag = 1); g <- .lc_fit(M, tr = tr, pw = "w", n_bag = 1, bb = "all")
+    expect_equal(g$boot_diag$synthetic$boot, a$boot_diag$synthetic$boot, tolerance = 1e-10)
+    expect_equal(g$var, a$var, tolerance = 1e-10)
+    h <- .lc_fit(M, tr = tr, pw = "w", n_bag = 3, bb = "all")$boot_diag$synthetic
+    expect_true(all(is.finite(h$boot)) && identical(dim(h$boot), dim(a$boot_diag$synthetic$boot)))
+  }
 })

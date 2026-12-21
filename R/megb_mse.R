@@ -636,7 +636,7 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
       # own folds, and with "finalists" its own setting) as bag_bootstrap says (.megb_leaf_rep_bags(), megb_mse_parallel.R).
       # With "chosen" and bag_bootstrap = "first" (the default) nothing here changes.
       if (!is.null(model$megb_fit$bag_params) || !identical(bag_bootstrap, "first")) {
-        if (collect_diag) warning("options(povmap.leaves_only.diag_env) is not filled with tune_bags = \"finalists\".", call. = FALSE)
+        if (collect_diag) warning("options(povmap.leaves_only.diag_env) is filled only with bag_bootstrap = \"first\" and tune_bags = \"chosen\".", call. = FALSE)
         lmm_formula_lean <- lmm_formula; environment(lmm_formula_lean) <- globalenv()
         S <- list(bags = .megb_bag_boot_setup(model$megb_fit, X_smp_mat, X_pop_mat, sort_smp,
                                               as.character(smp_data[[dom_name]]), pop_dom_idx, domains, pw_pop,
