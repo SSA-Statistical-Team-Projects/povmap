@@ -490,7 +490,7 @@ ebp <- function(fixed,
    start.time <- Sys.time()
   ebp_check1(
     fixed = fixed, pop_data = pop_data, pop_domains = pop_domains,
-    smp_data = smp_data, smp_domains = smp_domains, L = L, transformation=transformation
+    smp_data = smp_data, smp_domains = smp_domains, L = L, transformation=transformation, na.rm = na.rm
   )
 
   ebp_check2(

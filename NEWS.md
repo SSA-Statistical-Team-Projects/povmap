@@ -1,3 +1,7 @@
+# povmap 1.0.8.9039 (development): ebp() checks sample domains after na.rm
+
+* With `na.rm = TRUE`, `ebp()` checked that every sample domain is in the population before rows with missing values were dropped. A sample row that `na.rm` drops anyway, in a domain outside the population, therefore stopped the call. The check now runs on the rows the model uses, after the missing values are dropped. It also catches a sample domain whose population rows all have missing covariates, which used to fail later with a less clear error. With `na.rm = FALSE` nothing changes.
+
 # povmap 1.0.8.9037 (development): ebp's empirical household errors are centered under the probabilities they are drawn with
 
 * **Fix and default change.** Under `household_errors = "empirical"` the residual pool was centered on survey-weighted area means and rescaled by its weighted mean square, but it was drawn with equal probability. Under equal-probability draws the pool's mean is then not zero. Every simulated income was shifted, which biased poverty rates (about -1 point in the SAE paper's MEX2020 cell). The pool is now centered and rescaled under the same probabilities as the draws.
