@@ -162,6 +162,35 @@
 #'   of the averaged estimate and likely overstates it slightly, since averaging lowers the
 #'   variance. \code{n_bag = 1} gives the results of earlier versions exactly. Needs fastmegb
 #'   from 15 Dec 2026 when above 1. xgboost only.
+#' @param tune_bags which tuned settings the \code{n_bag} runs of the EM use. \code{"chosen"} (default,
+#'   \code{getOption("megb.tune_bags", "chosen")}) fits every run with the setting the tuner chose,
+#'   as before. \code{"finalists"} (opt-in, from 20 Dec 2026) gives the runs the tuner's finalists,
+#'   the settings scored on every outer fold of every split (with the default search the reference
+#'   and the 4 best on the first split), ordered with the chosen setting first and the others by
+#'   their cross-validation score. Run 1 gets the first, run 2 the second, and so on, starting
+#'   again from the chosen setting when there are fewer finalists than runs. The estimate then
+#'   averages over the finalists with equal weight, so it depends less on which setting the tuning
+#'   folds happen to favour. The bootstrap uses the runs' settings as set by \code{bag_bootstrap}
+#'   (by default \code{"all"}).
+#'   Each run's setting is
+#'   recorded in \code{megb_model$tune$bags}. Needs \code{tune = TRUE} (otherwise every run uses
+#'   \code{gradient_params}, with a message), a fastmegb with \code{megb_tune_bags()}, and
+#'   \code{uncertainty = "bootstrap"}.
+#' @param bag_bootstrap how the bootstrap replicates use the \code{n_bag} runs of the EM. Each run
+#'   draws its own cross-validation folds (and with \code{tune_bags = "finalists"} has its own
+#'   setting), and the point estimate averages the runs. \code{"first"} refreshes the first run's
+#'   trees only in every replicate, as before. \code{"rotate"} gives replicate \code{b} the run
+#'   \code{((b - 1) mod n_bag) + 1}: the \code{"leaves_only"} bootstrap refreshes that run's trees
+#'   only, and the full refit fits that run's setting only. Each replicate costs what it costs with \code{"first"}, but the one-time setup covers every run, and
+#'   the replicates spread evenly over the runs, so the MSE averages over their folds (and
+#'   settings) instead of resting on one run's folds. Each replicate is still a single-run
+#'   estimate, so the MSE is that of one run and likely overstates the MSE of the average slightly.
+#'   \code{"all"} refreshes (or refits) every run in every replicate and averages them as the point
+#'   estimate does, so the MSE is that of the estimator. On a census of 1 million rows (B = 20, fastmegb with megb_leaf_aggregate()) a whole run took 434 s with
+#'   \code{"first"}, 451 s with \code{"rotate"} and 459 s with \code{"all"}. \code{NULL} (default, \code{getOption("megb.bag_bootstrap")}) means \code{"all"} (from
+#'   21 Dec 2026, David; \code{"first"} gives the earlier results). With
+#'   \code{tune_bags = "chosen"} the full refit draws new folds in every replicate already, so there
+#'   only \code{"all"} changes it (\code{n_bag} runs per replicate).
 #' @param uncertainty one of \code{"bootstrap"} (default) or \code{"simulation"} (opt-in, from
 #'   17 Dec 2026). \code{"bootstrap"} is the parametric bootstrap set by \code{bootstrap_refit}
 #'   and \code{boot_truth}. \code{"simulation"} draws the area means themselves, given the
@@ -184,18 +213,44 @@
 #' @param psu optional name of a column of \code{smp_data} with PSU ids, for
 #'   \code{uncertainty = "simulation"}. Rows of one area with the same id are resampled
 #'   together. Without it, every sample row is its own PSU, as for an EA-level model.
-#' @param clip bounds for the back-transformed unit predictions, applied before they are
+#' @param clip clipping of the area estimates to the valid range of the mean of the outcome.
+#'   \code{"auto"} (the default) takes the range from the outcome \eqn{y} of the estimation
+#'   sample: \eqn{[0, 1]} when every \eqn{y} lies in \eqn{[0, 1]} (a 0/1 indicator, a share, a
+#'   headcount or FGT rate, a Gini), \eqn{[0, \infty)} when every \eqn{y} is at least 0 (an
+#'   income, a Theil index), and no clipping otherwise. \code{TRUE} clips to \eqn{[0, 1]},
+#'   \code{FALSE} does not clip, and a vector \code{c(lower, upper)} clips to those bounds
+#'   (\code{-Inf} and \code{Inf} allowed). The population mean of values in a range lies in that
+#'   range, so moving an estimate outside it to the nearest bound never moves it away from the
+#'   true area mean. The bounds are those of the outcome's support, not its sample minimum and
+#'   maximum, which the population can pass. A non-negative outcome that happens to lie in
+#'   \eqn{[0, 1]} (for example an income scaled to that range) is then clipped at 1 too, and
+#'   \code{clip = c(0, Inf)} or \code{clip = FALSE} overrides that. Clipping is applied on the original scale, after the
+#'   back-transformation and after benchmarking (the benchmark acts on the unclipped estimates),
+#'   to \code{Mean}, \code{Mean_bench} and the bounds of the intervals. Each bootstrap replicate
+#'   (and each draw of \code{uncertainty = "simulation"}) is clipped the same way, after its own
+#'   benchmark and any benchmark-target perturbation, so the reported MSE, variance and interval
+#'   describe the clipped estimator. The bootstrap truth is not clipped. The number of areas
+#'   clipped per estimate and bound is returned in \code{clip$areas}, the number of clipped
+#'   replicate values in \code{clip$replicates}, and a message reports any clipping. Clipping
+#'   after benchmarking can move the benchmarked estimates of a benchmark group slightly off
+#'   its target. That gap, the population-weighted mean of the group's benchmarked estimates
+#'   after clipping minus the one before, is returned in \code{clip$bench_gap}. With
+#'   \code{clip = FALSE} the output is that of povmap 1.0.8.9034. Until 1.0.8.9034 this
+#'   argument clipped the unit predictions, which is now \code{clip_units}. For one release,
+#'   passing \code{clip = TRUE} or bounds gives a warning that says so.
+#' @param clip_units bounds for the back-transformed unit predictions, applied before they are
 #'   aggregated to domain means. \code{FALSE} (the default) does not clip. \code{TRUE} clips to
 #'   [0, 1], for a rate or a poverty indicator modelled with \code{transformation = "no"}, and a
 #'   vector \code{c(lower, upper)} clips to those bounds. Without clipping, the booster and the area
-#'   effect can predict a unit rate below 0 or above 1, and a domain mean can then fall outside
-#'   [0, 1]. The same bounds apply to the unit predictions of every bootstrap replicate and to
-#'   the replicate's simulated unit truth, so the estimate and its truth are on the same footing.
-#'   Clipping turns off the leaf-level aggregation of the \code{"leaves_only"} bootstrap
+#'   effect can predict a unit rate below 0 or above 1. The same bounds apply to the unit
+#'   predictions of every bootstrap replicate and to the replicate's simulated unit truth, so the
+#'   estimate and its truth are on the same footing. Clipping the units turns off the leaf-level
+#'   aggregation of the \code{"leaves_only"} bootstrap
 #'   (\code{povmap.leaves_only.leaf_aggregate}), which needs a linear back-transformation, so
 #'   that bootstrap predicts every population row in each replicate. The arcsin and logistic
 #'   transformations keep their predictions in [0, 1] by themselves. The number of clipped unit predictions of the
-#'   point estimate is returned in \code{n_clipped}, and the bounds in \code{clip}.
+#'   point estimate is returned in \code{n_clipped}, and the bounds in \code{clip_units}. Named
+#'   \code{clip} until povmap 1.0.8.9034.
 #' @param perturb_benchmark logical, default \code{FALSE}. If \code{TRUE}, the benchmarked
 #'   bootstrap replicates are perturbed by the sampling error of the benchmark target,
 #'   exactly as in \code{\link{xgb}}: after the bootstrap, a draw from
@@ -300,6 +355,27 @@
 #'   sample and its truth. Each id may appear in at most one sample row. Without \code{ea_id},
 #'   every population row is its own EA and sampled EAs are drawn independently of the sample.
 #' @param ea_var optional \eqn{\sigma_a^2} on the model scale, used in place of the estimate.
+#' @param ea_size optional size of a census EA, for population data whose rows are units larger
+#'   than EAs (for example Kebeles or wards), with \code{ea_id} naming those units in both data
+#'   sets. Either a single positive number or the name of a column of \code{pop_data} that is
+#'   constant within each unit (for example a different size for urban and rural units). It is
+#'   in the units of \code{pop_weights} (persons when \code{pop_weights} counts persons, rows
+#'   without \code{pop_weights}). Each unit \eqn{k} with population \eqn{N_k} then counts as
+#'   \eqn{m_k = \max(1, \mathrm{round}(N_k / \mathrm{ea\_size}))} equal EAs, raised to the
+#'   number of sample rows linked to it. Each sample row whose \code{ea_id} is a population unit
+#'   is one of that unit's EAs, so several sample rows may share a unit id. The unit's EA error is
+#'   the mean of its \eqn{m_k} EA errors, so a unit with area share \eqn{s_k} adds
+#'   \eqn{\sigma_a^2 s_k^2 / m_k} to the truth's variance. This equals splitting each unit into
+#'   \eqn{m_k} equal EA rows, without the extra rows. Point estimates do not change. Sample rows
+#'   with no matching unit are drawn independently of the truth, and megb reports their number.
+#'   Without \code{ea_size}, each \code{ea_id} is one EA and may appear in at most one sample row.
+#'   \code{boot_diag$boot_area_var$ea_term} reports the number of units and of EAs.
+#'   Give \code{ea_count} instead when the frame gives the number of EAs in each unit.
+#' @param ea_count optional name of a column of \code{pop_data} with the number of census EAs
+#'   in each \code{ea_id} unit, from the sampling frame. Whole numbers of at least 1, constant
+#'   within a unit. It is used as \eqn{m_k} directly (raised to the number of sample rows linked
+#'   to the unit), and everything else works as with \code{ea_size}. Give \code{ea_size} or
+#'   \code{ea_count}, not both.
 #' @param bootstrap_refit one of \code{"leaves_only"} (default),
 #'   \code{"full"}, or \code{"lmm_only"}.
 #'   \code{"leaves_only"} (xgboost only) freezes the tree structure of the
@@ -617,13 +693,18 @@ megb <- function(fixed,
                  ea_noise_var     = NULL,
                  ea_id            = NULL,
                  ea_var           = NULL,
+                 ea_size          = NULL,
+                 ea_count         = NULL,
                  boot_synthetic = FALSE,
                  ci_scale = c("original", "truncated", "logit"),
                  tune             = getOption("megb.tune", TRUE),
                  tune_grid        = NULL,
                  tune_cores       = NULL,
-                 clip             = FALSE,
+                 clip             = "auto",
+                 clip_units       = FALSE,
                  n_bag            = getOption("megb.n_bag", 5L),
+                 tune_bags        = getOption("megb.tune_bags", "chosen"),
+                 bag_bootstrap    = getOption("megb.bag_bootstrap"),
                  uncertainty      = c("bootstrap", "simulation"),
                  psu              = NULL,
                  ...) {
@@ -637,6 +718,7 @@ megb <- function(fixed,
     stop("n_bag must be a whole number of at least 1.")
   n_bag <- as.integer(n_bag)
   .require_fastmegb()
+  .check_fastmegb_build()
   gbm_engine <- .megb_resolve_engine(gbm_engine,
                                      explicit = !missing(gbm_engine) || !is.null(getOption("megb.gbm_engine")))
   if (!.megb_fm_engine(gbm_engine)) {
@@ -660,7 +742,7 @@ megb <- function(fixed,
   errors          <- match.arg(errors)
   boot_area_var   <- match.arg(boot_area_var)
   boot_truth      <- match.arg(boot_truth)
-  .megb_check_ea_args(ea_noise_var, ea_id, ea_var, smp_data, pop_data)
+  .megb_check_ea_args(ea_noise_var, ea_id, ea_var, smp_data, pop_data, ea_size, ea_count)
   # boot_truth = "ea" (the default) needs the sampling noise of each sample row, or sigma_a^2 itself. Without
   # either, the EA-level variance cannot be told apart from that noise, so the bootstrap stays as before.
   if (boot_truth == "ea" && isTRUE(mse) && is.null(ea_noise_var) && is.null(ea_var)) {
@@ -670,6 +752,12 @@ megb <- function(fixed,
     boot_truth <- "area"
   }
   uncertainty     <- match.arg(uncertainty)
+  tune_bags       <- match.arg(tune_bags, c("chosen", "finalists"))
+  bag_bootstrap   <- if (is.null(bag_bootstrap)) "all" else
+                       match.arg(bag_bootstrap, c("first", "rotate", "all"))
+  if (tune_bags == "finalists" && uncertainty == "simulation")
+    stop("tune_bags = \"finalists\" needs uncertainty = \"bootstrap\" so far. The simulation ",
+         "draws build on one run of the EM.")
   if (uncertainty == "simulation") {
     if (!isTRUE(mse)) stop("uncertainty = \"simulation\" needs mse = TRUE.")
     if (!identical(transformation, "no"))
@@ -709,7 +797,15 @@ megb <- function(fixed,
   if (!is.numeric(em_maxit) || length(em_maxit) != 1L || is.na(em_maxit) || em_maxit < 1 || em_maxit != round(em_maxit))
     stop("em_maxit must be a whole number of at least 1.")
   em_maxit <- as.integer(em_maxit)
-  clip_bounds <- .megb_resolve_clip(clip)
+  clip_bounds <- .megb_resolve_clip(clip_units)
+  area_clip <- .resolve_clip_range(clip, NULL, "clip")   # validates; the "auto" range is set from y below
+  # Until 1.0.8.9034, clip clipped the unit predictions (now clip_units). A script that still passes clip = TRUE or
+  # bounds with that meaning now clips the area estimates instead, so it is told for one release.
+  if (!missing(clip) && (isTRUE(clip) || is.numeric(clip)))
+    warning("megb(): clip now clips the area estimates (default \"auto\"). Until povmap 1.0.8.9034 it clipped ",
+            "the unit predictions, which is now clip_units. If this call meant the unit-level clip, pass ",
+            "clip_units = ", if (isTRUE(clip)) "TRUE" else deparse(clip), " instead. This warning will be removed in the next release.",
+            call. = FALSE)
   if (!is.null(em_tol) && (!is.numeric(em_tol) || length(em_tol) != 1L || is.na(em_tol) || em_tol <= 0))
     stop("em_tol must be a positive number.")
   if (!is.logical(tune) || length(tune) != 1L || is.na(tune))
@@ -894,6 +990,7 @@ megb <- function(fixed,
     tune_grid       = tune_grid,
     tune_cores      = tune_cores,
     n_bag           = n_bag,
+    tune_bags       = tune_bags,
     ...
   )
 
@@ -1038,6 +1135,25 @@ megb <- function(fixed,
       Mean   = bench_vals,
       stringsAsFactors = FALSE
     )
+  }
+
+  # ── 6b'. Clipping of the area estimates (clip, default "auto") ──────────────────
+  # On the original scale, after the back-transformation and after the benchmark, which acts on the unclipped
+  # estimates. The range comes from the support of the outcome (see .resolve_clip_range). The replicates of the
+  # bootstrap are clipped the same way after it (section 6e'), and the interval bounds in section 7.
+  area_clip <- .resolve_clip_range(clip, fwk$Y_smp, "clip")
+  clip_info <- NULL
+  if (!is.null(area_clip)) {
+    clip_raw <- list(Mean = ind$Mean)
+    if (!is.null(ind_bench)) clip_raw$Mean_bench <- ind_bench$Mean
+    clip_info <- list(setting = clip, bounds = area_clip, areas = .clip_table(clip_raw, area_clip))
+    ind$Mean <- .clip_values(ind$Mean, area_clip)
+    if (!is.null(ind_bench)) {
+      ind_bench$Mean <- .clip_values(ind_bench$Mean, area_clip)
+      clip_info$bench_gap <- .clip_bench_gap(ind_bench$Domain, clip_raw$Mean_bench, ind_bench$Mean, fwk, benchmark_level)
+    }
+    .clip_message("megb", clip_info$areas, area_clip)
+    rm(clip_raw)
   }
 
   # ── 6c. Build benchmark_fn closure for the bootstrap ─────────────────────────
@@ -1187,7 +1303,7 @@ megb <- function(fixed,
   bench_star <- NULL
   if (bench_target == "truth" && mse) {
     dom_lab   <- as.character(fwk$pop_data[[domains]])
-    dom_u     <- sort(unique(dom_lab))   # sorted, not first-appearance: the draws are assigned to groups in this order, so they must not depend on the row order of pop_data (as in .megb_perturb_bench)
+    dom_u     <- .megb_sort(unique(dom_lab))   # sorted, not first-appearance: the draws are assigned to groups in this order, so they must not depend on the row order of pop_data (as in .megb_perturb_bench)
     dom_group <- stats::setNames(as.character(fwk$pop_data[[benchmark_level]][match(dom_u, dom_lab)]), dom_u)
     dom_w     <- tapply(as.numeric(fwk$pop_data[[fwk$pop_weights]]), dom_lab, sum)
     # Only the groups with a target in the real fit get a replicate target. benchmark_xgb_level leaves the others
@@ -1223,10 +1339,12 @@ megb <- function(fixed,
     # boot_truth = "ea": the rows' noise variances and EA ids travel as columns, like the weights above.
     # EA ids become integer codes, so the bootstrap refits never see a character column.
     if (boot_truth == "ea") {
-      .ea_cols <- .megb_ea_columns(fwk, ea_noise_var, ea_id, nrow(boot_smp_data), nrow(boot_pop_data))
+      .ea_cols <- .megb_ea_columns(fwk, ea_noise_var, ea_id, nrow(boot_smp_data), nrow(boot_pop_data),
+                                   ea_size = ea_size, pop_weights = pop_weights, ea_count = ea_count)
       boot_smp_data$.megb_ea_s2 <- .ea_cols$smp_s2
       boot_smp_data$.megb_ea_id <- .ea_cols$smp_id
       boot_pop_data$.megb_ea_id <- .ea_cols$pop_id
+      boot_pop_data$.megb_ea_m  <- .ea_cols$pop_m   # ea_size: the EAs of each row's unit (NULL leaves no column)
     }
     # uncertainty = "simulation": the PSU ids travel as a column too.
     if (!is.null(psu)) {
@@ -1279,7 +1397,8 @@ megb <- function(fixed,
       em_stop                = em_stop,
       em_combine             = em_combine,
       uncertainty            = uncertainty,
-      psu                    = if (is.null(psu)) NULL else ".megb_psu"
+      psu                    = if (is.null(psu)) NULL else ".megb_psu",
+      bag_bootstrap          = bag_bootstrap
     )
   }
 
@@ -1296,6 +1415,45 @@ megb <- function(fixed,
       transformation = transformation, transform_outcome = transform_outcome,
       back_transform_outcome = back_transform_outcome)
     bm_perturbation <- mse_estimated$benchmark_perturbation
+  }
+
+  # ── 6e'. Clipping of the replicates ──────────────────────────────────────────────
+  # Each replicate (or simulation draw) is clipped as the point estimate is, after its own benchmark and any
+  # target perturbation, so the MSE, variance and interval describe the clipped estimator. The truth is not
+  # clipped. clip$replicates counts the clipped replicate values, and the truth values outside the range.
+  if (!is.null(area_clip) && !is.null(mse_estimated)) {
+    rep_n <- function(m) { n <- .clip_count(m, area_clip); c(values = sum(!is.na(m)), n) }
+    rc <- list()
+    for (nm in c("tau_b_orig", "tau_b_bench", "tau_b_bench_unperturbed")) {
+      if (!is.null(mse_estimated[[nm]])) {
+        rc[[nm]] <- rep_n(mse_estimated[[nm]])
+        mse_estimated[[nm]] <- .clip_values(mse_estimated[[nm]], area_clip)
+      }
+    }
+    for (nm in c("tau_star_orig_unb", "tau_star_orig_bench"))
+      if (!is.null(mse_estimated[[nm]])) rc[[paste0(nm, " (not clipped)")]] <- rep_n(mse_estimated[[nm]])
+    if (!is.null(mse_estimated$simulation)) {
+      for (nm in c("theta", "theta_bench")) {
+        if (!is.null(mse_estimated$simulation[[nm]])) {
+          rc[[paste0("simulation_", nm)]] <- rep_n(mse_estimated$simulation[[nm]])
+          mse_estimated$simulation[[nm]] <- .clip_values(mse_estimated$simulation[[nm]], area_clip)
+        }
+      }
+    }
+    if (length(rc)) {
+      clip_info$replicates <- data.frame(matrix = names(rc), values = vapply(rc, `[[`, 0, "values"),
+                                         below = vapply(rc, `[[`, 0, "below"), above = vapply(rc, `[[`, 0, "above"),
+                                         stringsAsFactors = FALSE)
+      rownames(clip_info$replicates) <- NULL
+    }
+  }
+
+  # Interval bounds are clipped too, once the benchmarked bounds are merged in (section 9b').
+  clip_ci <- function(df) {
+    if (is.null(area_clip) || is.null(df)) return(df)
+    for (cl in intersect(c("Lower", "Upper", "Lower_bench", "Upper_bench"), names(df)))
+      df[[cl]] <- .clip_values(df[[cl]], area_clip)
+    df
   }
 
   # ── 7. MSE / variance and CI ─────────────────────────────────────────────────
@@ -1517,6 +1675,8 @@ megb <- function(fixed,
     ci_df <- merge(ci_df, ci_bench_renamed, by = "Domain", all.x = TRUE)
   }
 
+  ci_df <- clip_ci(ci_df)
+
   # ── 9b'. Out-of-range warning ─────────────────────────────────────────────────
   # Under transformation "no", an outcome that lies in [0, 1] is treated as a proportion. Estimates outside [0, 1]
   # are reported in a warning and left unchanged.
@@ -1608,7 +1768,8 @@ megb <- function(fixed,
   }
   if (identical(transformation, "arcsin") && arcsin_backtransform == "plain") result$arcsin_backtransform <- "plain"
   result$errors <- attr(point_bt, "errors")
-  result$clip    <- clip_bounds
+  result$clip_units <- clip_bounds
+  result$clip <- clip_info
   if (isTRUE(mse)) {
     result$boot_truth <- boot_truth; result$uncertainty <- uncertainty
     result$mse_type <- mse_type; result$ci_type <- ci_type

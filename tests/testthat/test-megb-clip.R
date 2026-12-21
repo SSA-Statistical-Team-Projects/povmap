@@ -1,4 +1,4 @@
-# clip (opt-in): megb() clips the back-transformed unit predictions to [0, 1] (clip = TRUE) or to given bounds before the
+# clip_units (opt-in, named clip until 1.0.8.9034): megb() clips the back-transformed unit predictions to [0, 1] (clip_units = TRUE) or to given bounds before the
 # domain means, in the point estimate and in the bootstrap's estimates and truth.
 test_that("the clip bounds are resolved", {
   expect_null(povmap:::.megb_resolve_clip(FALSE))
@@ -6,8 +6,9 @@ test_that("the clip bounds are resolved", {
   expect_identical(povmap:::.megb_resolve_clip(TRUE), c(0, 1))
   expect_identical(povmap:::.megb_resolve_clip(c(0.1, 0.9)), c(0.1, 0.9))
   for (bad in list("a", 1, c(1, 0), c(0, NA), NA))
-    expect_error(povmap:::.megb_resolve_clip(bad), "clip must be")
-  expect_identical(formals(povmap::megb)$clip, FALSE)
+    expect_error(povmap:::.megb_resolve_clip(bad), "clip_units must be")
+  expect_identical(formals(povmap::megb)$clip_units, FALSE)
+  expect_identical(formals(povmap::megb)$clip, "auto")
 })
 
 test_that("a clipped back-transformation keeps the attributes and is not an identity", {
@@ -25,7 +26,7 @@ test_that("a clipped back-transformation keeps the attributes and is not an iden
   expect_setequal(ls(environment(cb), all.names = TRUE), c("bt", "lo", "hi", "keep"))
 })
 
-test_that("megb(clip = TRUE) clips the unit predictions of a rate, and the default does not", {
+test_that("megb(clip_units = TRUE) clips the unit predictions of a rate, and clip_units = FALSE does not", {
   skip_on_cran(); skip_if_not_installed("xgboost"); skip_if_not_installed("fastmegb")
   set.seed(12)
   D <- 30; n_pop <- 40; n_smp <- 8
@@ -36,10 +37,10 @@ test_that("megb(clip = TRUE) clips the unit predictions of a rate, and the defau
   gp <- list(eta = 0.3, max_depth = 2, nrounds = 30, nthread = 1)
   fit <- function(clip, mse = FALSE) suppressMessages(suppressWarnings(povmap::megb(
     fixed = y ~ x1 + x2, smp_data = smp, pop_data = pop[, c("dom", "x1", "x2")], domains = "dom", mse = mse, B = 6,
-    seed = 3, gradient_params = gp, tune = FALSE, em_maxit = 3, cv_nfold = 4, clip = clip)))
+    seed = 3, gradient_params = gp, tune = FALSE, em_maxit = 3, cv_nfold = 4, clip_units = clip, clip = FALSE)))
   m0 <- fit(FALSE); m1 <- fit(TRUE)
-  expect_null(m0[["clip"]])
-  expect_identical(m1$clip, c(0, 1))
+  expect_null(m0[["clip_units"]])
+  expect_identical(m1$clip_units, c(0, 1))
   expect_identical(m0$n_clipped, c(below = 0L, above = 0L))
   expect_gt(sum(m1$n_clipped), 0)
   expect_true(all(m1$ind$Mean >= 0 & m1$ind$Mean <= 1))

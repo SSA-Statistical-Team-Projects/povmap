@@ -32,6 +32,7 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
                      em_combine = "average",
                      uncertainty = "bootstrap",
                      psu = NULL,
+                     bag_bootstrap = "first",
                      ...) {
   # boot_synthetic = TRUE (MEGB_BOOT_FIX_PREREG_v8_final.md, option A): also return, for every replicate, the cross-fitted SYNTHETIC area prediction on the
   # reporting scale (booster part only, no area effect, the back-transform of an unsampled area), so that the MSE of the synthetic prediction of the sampled
@@ -107,7 +108,10 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
 
   # Sort smp_data and pop_data by domain so the per-domain block samplers,
   # tapply aggregation, and sample_ui all operate on consistent orderings.
-  sort_smp <- order(as.character(smp_data[[dom_name]]))
+  # Byte order unless options(fastmegb.portable = FALSE), so the bootstrap rows
+  # are in the same order on every computer.
+  .ord <- function(x) if (isTRUE(getOption("fastmegb.portable", TRUE))) order(x, method = "radix") else order(x)
+  sort_smp <- .ord(as.character(smp_data[[dom_name]]))
   smp_data <- smp_data[sort_smp, , drop = FALSE]
   Y        <- Y[sort_smp]
   if (!is.null(unit_pred_smp))   unit_pred_smp   <- unit_pred_smp[sort_smp]
@@ -152,7 +156,7 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
     smp_weights_vec[!keep] <- 1
   }
 
-  sort_pop   <- order(as.character(pop_data[[dom_name]]))
+  sort_pop   <- .ord(as.character(pop_data[[dom_name]]))
   pop_data   <- pop_data[sort_pop, , drop = FALSE]
   unit_preds <- unit_preds[sort_pop, , drop = FALSE]
 
@@ -351,10 +355,15 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
       ea_fit <- NULL; sigma_a2 <- as.numeric(ea_var)
     }
     ea_term <- .megb_ea_setup(sigma_a2, n_pop = nrow(pop_data), pop_ea_id = pop_data$.megb_ea_id, smp_ea_id = smp_data$.megb_ea_id,
-                              pool_sd = ran_obj$area_mm$pool_sd, corrected_bt = corrected_bt, e_smp = e_smp)
+                              pool_sd = ran_obj$area_mm$pool_sd, corrected_bt = corrected_bt, e_smp = e_smp,
+                              pop_ea_m = pop_data$.megb_ea_m)
     .bam$ea_term <- list(sigma_a2 = sigma_a2, source = if (is.null(ea_fit)) "ea_var" else "estimated",
                          sigma_u2_ea_fit = if (is.null(ea_fit)) NA_real_ else ea_fit$sigma_u2,
-                         n_ea_pop = ea_term$n_ea, n_sampled_ea_matched = ea_term$n_matched,
+                         n_ea_pop = if (ea_term$pseudo) sum(ea_term$unit_m) else ea_term$n_ea,
+                         n_sampled_ea_matched = ea_term$n_matched,
+                         n_sampled_ea_unlinked = length(Y) - ea_term$n_matched,
+                         n_units_pop = if (ea_term$pseudo) ea_term$n_ea else NA_integer_,
+                         ea_mode = if (ea_term$pseudo) "pseudo_ea" else "ea_id",
                          lambda_mean = ea_term$lambda)
     if (!(sigma_a2 > 0)) ea_term <- NULL
   }
@@ -623,6 +632,44 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
                                    pw_pop, .use_leaf, predict = .cfp,
                                    predict_unsampled = .cfu)
 
+      # megb(tune_bags = "finalists") or bag_bootstrap "rotate"/"all": the replicates use the runs of the EM (each with its
+      # own folds, and with "finalists" its own setting) as bag_bootstrap says (.megb_leaf_rep_bags(), megb_mse_parallel.R).
+      # With "chosen" and bag_bootstrap = "first" (the default) nothing here changes.
+      if (!is.null(model$megb_fit$bag_params) || !identical(bag_bootstrap, "first")) {
+        if (collect_diag) warning("options(povmap.leaves_only.diag_env) is filled only with bag_bootstrap = \"first\" and tune_bags = \"chosen\".", call. = FALSE)
+        lmm_formula_lean <- lmm_formula; environment(lmm_formula_lean) <- globalenv()
+        S <- list(bags = .megb_bag_boot_setup(model$megb_fit, X_smp_mat, X_pop_mat, sort_smp,
+                                              as.character(smp_data[[dom_name]]), pop_dom_idx, domains, pw_pop,
+                                              .use_leaf, .cfp, .cfu, gradient_params),
+                  lmm_w = .megb_ea_lmm_weights(smp_data[[dom_name]], smp_weights_vec),
+                  X_smp_mat = X_smp_mat, X_pop_mat = X_pop_mat, y_star_smp = y_star_smp, w_ref = w_ref, fit_data = fit_data,
+                  lmm_formula = lmm_formula_lean, use_leaf = .use_leaf, cfp = .cfp, cfu = .cfu, MaxIterations = MaxIterations,
+                  ErrorTolerance = ErrorTolerance, unit_pred_smp = unit_pred_smp, gb_smp = gb_smp, newdat_d = newdat_d,
+                  pop_dom_idx = pop_dom_idx, pw_pop = pw_pop, corrected_bt = corrected_bt, domains = domains,
+                  boot_synthetic = boot_synthetic, benchmark_fn = benchmark_fn, bm_target = bm_target, smp_data = smp_data,
+                  bag_mode = bag_bootstrap,
+                  opt_em = getOption("povmap.leaves_only.em", FALSE), opt_em_start = getOption("povmap.leaves_only.em_start", "fit"))
+        S$pop_batch <- .megb_pop_batch(S)   # decided here, so that the workers follow this session's option
+        if (!is.null(bootstrap_cores) && bootstrap_cores > 1) {
+          message("leaves_only bootstrap: ", B, " replicates over ", length(S$bags), " runs of the EM on ", bootstrap_cores, " workers")
+          boots_models <- .megb_leaf_rep_parallel(B, S, bootstrap_cores)
+        } else {
+          # Replicates in batches of .megb_pop_batch(S) (1 when the population predictions are not batched); the
+          # results do not depend on the batch size.
+          nb <- max(1L, S$pop_batch)
+          boots_models <- unlist(lapply(split(seq_len(B), ceiling(seq_len(B) / nb)), function(idx) {
+            for (i in idx) if (i %% max(1L, B %/% 10L) == 0L) message("leaves_only bootstrap iteration ", i, " of ", B)
+            lapply(.megb_leaf_rep_bags_batch(idx, S), function(r) { r$fail <- NULL; r })
+          }), recursive = FALSE, use.names = FALSE)
+        }
+        return(.mse_megb_collate(
+          boots_models = boots_models, tau_star = tau_star, pop_data = pop_data,
+          dom_name = dom_name, corrected_bt = corrected_bt,
+          benchmark_fn = benchmark_fn, domains = domains, error_sd = error_sd,
+          tau_star_orig_pc = tau_star_orig_pc, boot_area_mm = .bam
+        ))
+      }
+
       # bootstrap_cores > 1: the replicates run on a PSOCK cluster (megb_mse_parallel.R); the replicate draws no random numbers, so the result is the same as the sequential loop below.
       if (!is.null(bootstrap_cores) && bootstrap_cores > 1 && !collect_diag) {
         # the formula's environment is this function's frame (several GB: the census, the replicate data); .megb_oof_re_fit() resets it before use, so send it without
@@ -814,7 +861,12 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
   }
 
   # ── Else: full refit (legacy path, both GB and LMM each iteration) ──────────
-  my_estim_f <- function(x) {
+  my_estim_f <- function(x, i = 1L) {
+    # tune_bags = "finalists": every run's setting ("all"), replicate i's run only ("rotate") or the first ("first").
+    # "chosen": one run (it draws new folds in each replicate), or with "all" the point fit's n_bag runs.
+    .bp <- if (is.null(.bag_params)) NULL
+           else switch(.bag_mode, all = .bag_params, first = .bag_params[1L],
+                       rotate = .bag_params[((i - 1L) %% length(.bag_params)) + 1L])
     model_boot <- .megb_point_fit(
       Y                = x$y_star,
       X                = x[, .cov_names, drop = FALSE],
@@ -832,7 +884,9 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
       em_tol           = .error_tolerance,
       em_stop          = .em_stop,
       em_combine       = .em_combine,
-      n_bag            = 1L                 # one run of the EM per replicate (n_bag)
+      # one run of the EM per replicate, or with tune_bags = "finalists" the point fit's runs with their settings
+      n_bag            = if (!is.null(.bp)) length(.bp) else if (identical(.bag_mode, "all")) .n_bag else 1L,
+      bag_params       = .bp
     )
 
     # Each replicate predicts as the point estimate does, from the replicate
@@ -916,7 +970,10 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
       .predict_unsampled = predict_unsampled,
       .fold_pred       = identical(predict_sampled, "crossfit") || identical(predict_unsampled, "foldmean"),
       .em_stop         = em_stop,
-      .em_combine      = em_combine
+      .em_combine      = em_combine,
+      .bag_params      = model$megb_fit$bag_params,
+      .bag_mode        = bag_bootstrap,
+      .n_bag           = max(1L, length(model$megb_fit$bag_iterations))
     ),
     parent = getNamespace("povmap")
   )
@@ -929,9 +986,16 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
   # continuing stream and the parallel path furrr's streams, so the two
   # differed.
   rep_seeds <- .megb_replicate_seeds(seed, B)
-  my_rep_f <- function(i) .megb_with_seed(.rep_seeds[i], .estim_f(.boots_sample[[i]]))
+  # Each replicate runs with this session's fastmegb.portable setting, which
+  # multisession workers (Windows) would not otherwise see.
+  my_rep_f <- function(i) {
+    op <- options(fastmegb.portable = .portable)
+    on.exit(options(op))
+    .megb_with_seed(.rep_seeds[i], .estim_f(.boots_sample[[i]], i))
+  }
   environment(my_rep_f) <- list2env(list(.rep_seeds = rep_seeds, .estim_f = my_estim_f,
-                                         .boots_sample = boots_sample),
+                                         .boots_sample = boots_sample,
+                                         .portable = isTRUE(getOption("fastmegb.portable", TRUE))),
                                     parent = getNamespace("povmap"))
   if (is.null(bootstrap_cores) || bootstrap_cores <= 1) {
     boots_models <- vector("list", B)

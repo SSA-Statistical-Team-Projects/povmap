@@ -20,18 +20,26 @@ input_checks_megb <- function(Y, X, dom_name, smp_data, pop_data,
   checkmate::assert_names(intersect(colnames(pop_data), colnames(smp_data)),
                            must.include = c(dom_name))
 
+  # Unless options(fastmegb.portable = FALSE): factor levels, and so the dummy
+  # columns of the design matrix, in byte order (C locale) instead of the collation
+  # order of the session's locale, which differs between Windows and Linux.
+  portable <- isTRUE(getOption("fastmegb.portable", TRUE))
   for (col_name in names(smp_data)) {
     if (is.character(smp_data[[col_name]])) {
-      smp_data[[col_name]] <- as.factor(smp_data[[col_name]])
+      smp_data[[col_name]] <- if (portable) .megb_radix_factor(smp_data[[col_name]]) else as.factor(smp_data[[col_name]])
       warning("Variable ", col_name, " in smp_data coerced from character to factor.")
+    } else if (portable && is.factor(smp_data[[col_name]]) && col_name != dom_name) {
+      smp_data[[col_name]] <- .megb_radix_factor(smp_data[[col_name]])
     }
   }
   checkmate::assert_factor(smp_data[[dom_name]], any.missing = FALSE)
 
   for (col_name in names(pop_data)) {
     if (is.character(pop_data[[col_name]])) {
-      pop_data[[col_name]] <- as.factor(pop_data[[col_name]])
+      pop_data[[col_name]] <- if (portable) .megb_radix_factor(pop_data[[col_name]]) else as.factor(pop_data[[col_name]])
       warning("Variable ", col_name, " in pop_data coerced from character to factor.")
+    } else if (portable && is.factor(pop_data[[col_name]]) && col_name != dom_name) {
+      pop_data[[col_name]] <- .megb_radix_factor(pop_data[[col_name]])
     }
   }
   checkmate::assert_factor(pop_data[[dom_name]], any.missing = FALSE)
@@ -124,6 +132,7 @@ megb_em <- function(Y, X, dom_name, smp_data, pop_data,
                     em_stop          = "plateau",
                     em_combine       = "average",
                     n_bag            = 1L,
+                    tune_bags        = "chosen",
                     tune             = FALSE,
                     tune_grid        = NULL,
                     tune_cores       = NULL,
@@ -180,7 +189,7 @@ megb_em <- function(Y, X, dom_name, smp_data, pop_data,
     # global getOption("na.action"). Doing the model.frame step explicitly
     # produces an object with a "terms" attribute, which model.matrix then
     # uses as-is without re-calling model.frame.
-    mm_formula  <- terms(~ . - 1, data = smp_data[, cov_names])
+    mm_formula  <- terms(~ . - 1, data = smp_data[, cov_names, drop = FALSE])
     mf_smp      <- stats::model.frame(mm_formula, data = smp_data,
                                        na.action = stats::na.pass)
     mf_pop      <- stats::model.frame(mm_formula, data = pop_data,
@@ -203,6 +212,14 @@ megb_em <- function(Y, X, dom_name, smp_data, pop_data,
                                      engine = gbm_engine)
     if (!is.null(tune_result) && !isTRUE(tune_result$failed)) gradient_params <- tune_result$params
   }
+  # The settings of each run of the EM (n_bag), recorded in megb_model$tune$bags. With
+  # tune_bags = "finalists" the runs take the tuner's finalists, the chosen one first.
+  bag_params <- .megb_tune_bag_params(tune_result, tune_bags, n_bag, gbm_engine)
+  if (!is.null(tune_result) && !isTRUE(tune_result$failed) && !is.null(attr(bag_params, "record"))) {
+    tune_result$tune_bags <- tune_bags
+    tune_result$bags <- attr(bag_params, "record")
+  }
+  if (!identical(tune_bags, "finalists")) bag_params <- NULL
 
   model <- .megb_point_fit(
     Y                = Y,
@@ -223,6 +240,7 @@ megb_em <- function(Y, X, dom_name, smp_data, pop_data,
     em_stop          = em_stop,
     em_combine       = em_combine,
     n_bag            = n_bag,
+    bag_params       = bag_params,
     ...
   )
 
@@ -401,4 +419,17 @@ megb_em <- function(Y, X, dom_name, smp_data, pop_data,
   have <- names(params)
   keep <- vapply(names(def), function(n) !(n %in% have) && !any(alias[[n]] %in% have), logical(1))
   c(params, def[keep])
+}
+
+# A factor whose levels are in byte order (C locale), whatever the session's
+# locale. A factor keeps its levels, reordered. Used under options(fastmegb.portable = TRUE).
+.megb_radix_factor <- function(x) {
+  lev <- if (is.factor(x)) levels(x) else unique(x[!is.na(x)])
+  factor(as.character(x), levels = sort(lev, method = "radix"))
+}
+
+# sort(), in byte order unless options(fastmegb.portable = FALSE), so that the
+# order does not depend on the session's locale. Otherwise sort() as before.
+.megb_sort <- function(x) {
+  if (isTRUE(getOption("fastmegb.portable", TRUE))) sort(x, method = "radix") else sort(x)
 }

@@ -183,7 +183,7 @@ ht_var_weighted_mean <- function(y, w, g) {
 #' \code{domains} and \code{sub_domains}.
 #' @param smp_weights a character string containing the name of the variable that
 #' indicates weights in the \code{smp_data}. The variable has to be numeric.
-#' Defaults to \code{NULL}.
+#' Defaults to \code{NULL}, which gives every sample row the same weight.
 #' @param pop_data a data frame that needs to comprise all variables including
 #' \code{domains} and \code{sub_domains}.
 #' @param pop_weights a character string containing the name of the variable that
@@ -598,7 +598,8 @@ ht_var_weighted_mean <- function(y, w, g) {
 #'   rounds the boosters differ only through \code{subsample} and the column sampling, and with
 #'   LightGBM also through the random thresholds of \code{extra_trees}. The random-number stream is
 #'   put back after the first booster, so the draws that follow are those of \code{n_bag = 1}. As in
-#'   \code{megb()}, the bootstrap refits and the fold fits of the out-of-fold pools use one booster.
+#'   \code{megb()}, the bootstrap refits, the fold fits of the out-of-fold pools and the leaf refreshes of
+#'   \code{bootstrap_method = "simulation"} use one booster (the first), so bagging changes the point estimate only.
 #'   The point fit takes about \code{n_bag} times as long.
 #' @param early_stopping_rounds \code{NULL} (the default) trains every booster for \code{nrounds}
 #'   rounds, as in earlier versions. A whole number chooses the number of rounds of each booster by
@@ -613,7 +614,10 @@ ht_var_weighted_mean <- function(y, w, g) {
 #' @param extra_trees logical. With \code{gbm_engine = "lightgbm"}, \code{TRUE} (the default, as in
 #'   \code{megb()}) draws each split threshold at random (extremely randomized trees, Geurts et
 #'   al. 2006). Ignored by xgboost, which has no such option.
-#' @param bootstrap_method \code{"povmap"} (the default) is the residual bootstrap described above.
+#' @param bootstrap_method the interval method. \code{"simulation"} (described below) is the default when its EA term can be built, that is
+#'   when \code{bootstrap = TRUE}, \code{ea_noise_var} is given, \code{sub_domains} is the EA (one sample row each) and the
+#'   call fits its limits. Otherwise, when \code{bootstrap_method} is left unset, \code{xgb()} uses \code{"povmap"} with a
+#'   message, so earlier calls give the results they gave before. \code{"povmap"} is the residual bootstrap described above.
 #'   \code{"mdn"} is the residual bootstrap of Merfeld, Dang and Newhouse (2025), as in the replication
 #'   script \code{xgbootstrap_weightedbs.R} of their REStat package. It is opt-in, for transformations
 #'   \code{"no"} and \code{"arcsin"}, without benchmarking or \code{configs}. It differs in five ways.
@@ -635,6 +639,36 @@ ht_var_weighted_mean <- function(y, w, g) {
 #'   pools are returned in \code{mdn_pools}. In a synthetic test (16 samples, arcsin rate) the
 #'   95 percent intervals covered the truth in 99.4 percent of sampled and 96.9 percent of unsampled
 #'   domains. \code{"povmap"} with \code{area_pool = "in_sample"} covered 63 and 48 percent.
+#'   \code{"simulation"} differs from both. It draws the area means themselves. Each replication
+#'   resamples the sample's PSUs (rows, without \code{psu}) within each domain and refreshes the leaf values of the
+#'   boosters on the resample, keeping the trees' shapes. The variance components are estimated on a resample of whole
+#'   domains, from the out-of-fold residuals of boosters that held each domain out (\code{sim_folds} domain folds). By
+#'   default (\code{sim_condition = FALSE}) every domain is drawn like an unsampled one. Its model part comes from the
+#'   point fit's boosters, and its effect is drawn from \eqn{N(0, \sigma_u^2)} without using its residuals. With
+#'   \code{sim_condition = TRUE} a sampled domain's model part comes from the fold booster that held it out, and its
+#'   effect is drawn given its residuals. Unsampled domains get the same draws under both settings. With
+#'   \code{ea_noise_var} every census cell also gets an EA error with variance \eqn{\sigma_a^2}, as in the J3 bootstrap of
+#'   \code{megb()}. Under \code{sim_condition = TRUE} a sampled cell's EA error is drawn given its own residual.
+#'   \code{Mean} is \code{xgb()}'s point estimate, \code{var} is the mean squared deviation of the \code{B} draws from it,
+#'   and the interval is the draws' percentile interval. Diagnostics are in \code{sim_diag}. It is for transformations
+#'   \code{"no"} and \code{"arcsin"}, with \code{gbm_engine = "xgboost"} and no early stopping, benchmarking or
+#'   \code{configs}. It takes about 15 leaf refreshes per replication.
+#'   The unconditional default is conservative where the sample is informative. In the REStat check (Burkina Faso,
+#'   Mozambique and two Tanzania outcomes, 15 samples each, 18 and 19 December 2026), conditional draws covered domains
+#'   with two or more sampled EAs at 79 to 87 percent. Unconditional draws improved the interval score of these domains
+#'   by 0.11 to 0.33 in three settings and tied in the fourth (Tanzania poverty), with intervals 0.17 to 0.23 wider. In
+#'   Tanzania poverty the area variance is large relative to the EA variance, so the sample says much about each domain.
+#'   There the unconditional intervals over-covered (98 percent, variance 2.3 times the MSE). Overall coverage was 91 to
+#'   97 percent, against 85 to 90 percent for conditional draws. Neither setting can repair a total variance that is
+#'   too small. Mozambique's domains with two or more EAs stayed at 87 percent coverage. Unsampled domains, which both settings
+#'   draw alike, covered 85 percent in the Tanzania asset setting. The results that follow are for conditional draws, the default before
+#'   1.0.8.9029. In a synthetic test (16 samples, 80 areas, EA-level rows with EA noise) the 95 percent intervals with
+#'   \code{ea_noise_var} covered 93 percent of sampled and 94 percent of unsampled areas, against 99.8 and 96.6 percent for
+#'   the out-of-fold default, and were half as wide in sampled areas.
+#'   In the Malawi simulation (30 samples per design, EA layout) its sampled-TA coverage was 92 to 96 percent,
+#'   but it under-covered unsampled TAs (86 and 88 percent), from a bias of the point fit in one region's unsampled
+#'   TAs that no variance estimated from sampled TAs can show. The EA term needs
+#'   \code{sub_domains} to be the EA, with one census row per EA.
 #' @param draw_weights with \code{bootstrap_method = "mdn"}, the name of a column of \code{smp_data} whose
 #'   values set the draw probabilities of the residual pools. The paper uses the design weight times the
 #'   number of sampled households in the sample row. \code{NULL} (the default) uses \code{smp_weights}.
@@ -652,6 +686,35 @@ ht_var_weighted_mean <- function(y, w, g) {
 #' @param draw_households with \code{area_draw_weight = "mdn_legacy"}, the name of a column of
 #'   \code{smp_data} with the number of sampled households \eqn{h_j} in the row's EA. The design weight
 #'   \eqn{w_j} is taken as the row's \code{draw_weights} divided by \eqn{h_j}.
+#' @param ea_noise_var with \code{bootstrap_method = "simulation"}, the sampling-noise variance \eqn{s_j^2} of each sample row's transformed outcome, as the name of a column of \code{smp_data} or one number. It turns on the EA term, which needs one sample row per census cell (\code{sub_domains} are EAs). \code{NULL} (the default) draws no EA term.
+#' @param psu with \code{bootstrap_method = "simulation"}, the name of a column of \code{smp_data} with PSU ids. Rows that share a PSU within a domain are resampled together. \code{NULL} (the default) resamples rows.
+#' @param sim_folds with \code{bootstrap_method = "simulation"}, the number of domain folds for the boosters that give the out-of-fold residuals and, with \code{sim_condition = TRUE}, the sampled domains' model part. Defaults to 10.
+#' @param sim_condition with \code{bootstrap_method = "simulation"}, whether sampled domains are drawn given their own residuals. \code{FALSE} (the default since 1.0.8.9029) draws every domain like an unsampled one, from the point fit with area and EA effects that do not use the domain's residuals. This is conservative where the sample is informative, that is where the area variance is large relative to the EA and sampling noise. \code{TRUE} gives the conditional draws of 1.0.8.9023 to 1.0.8.9028. Unsampled domains get the same draws under both settings. See \code{bootstrap_method}.
+#' @param sim_detail with \code{bootstrap_method = "simulation"}, \code{TRUE} adds \code{sim_diag$detail} for checks against census truth. It holds each census cell's domain, population weight and the base of the draws on the model scale, and each sample row's transformed outcome, out-of-fold prediction and noise variance. Defaults to \code{FALSE}.
+#' @param clip clipping of the area estimates to the valid range of the mean of the outcome.
+#'   \code{"auto"} (the default) takes the range from the outcome of the estimation sample:
+#'   \eqn{[0, 1]} when every value lies in \eqn{[0, 1]} (a share, a headcount or FGT rate, a
+#'   Gini), \eqn{[0, \infty)} when every value is at least 0 (an income, a Theil index), and no
+#'   clipping otherwise. A non-negative outcome that happens to lie in \eqn{[0, 1]} (for example an
+#'   income scaled to that range) is then clipped at 1 too, and \code{clip = c(0, Inf)} or
+#'   \code{clip = FALSE} overrides that. \code{TRUE} clips to \eqn{[0, 1]}, \code{FALSE} does not clip, and a
+#'   vector \code{c(lower, upper)} clips to those bounds (\code{-Inf} and \code{Inf} allowed).
+#'   The population mean of values in a range lies in that range, so moving an estimate outside it
+#'   to the nearest bound never moves it away from the true area mean. Clipping is applied on the
+#'   original scale, after the back-transformation and after benchmarking (the benchmark acts on
+#'   the unclipped estimates), to \code{Mean}, \code{Mean_agg}, \code{Mean_bench} and the bounds of
+#'   the intervals. With \code{bootstrap_method = "povmap"} each bootstrap replicate is clipped the
+#'   same way, after its own benchmark and any benchmark-target perturbation, and with
+#'   \code{"simulation"} each draw, so the variance and interval describe the clipped estimator.
+#'   The bootstrap truth is not clipped, and neither are the replicates behind
+#'   \code{Var_bench_unperturbed} or those of \code{bootstrap_method = "mdn"}, whose point
+#'   estimate and bounds are clipped. The number of areas clipped per estimate and bound is
+#'   returned in \code{clip$areas}, the number of clipped replicate values in
+#'   \code{clip$replicates}, and a message reports any clipping. Clipping after benchmarking can
+#'   move the benchmarked estimates of a benchmark group slightly off its target. That gap, the
+#'   population-weighted mean of the group's benchmarked estimates after clipping minus the one
+#'   before, is returned in \code{clip$bench_gap}. With \code{clip = FALSE} the output is that of
+#'   povmap 1.0.8.9034.
 #' @section Out-of-fold residual pools, usage:
 #' \preformatted{
 #' tune <- xgb_tune(fixed, smp_data, smp_weights = "wt", domains = "dom",
@@ -777,10 +840,16 @@ xgb <- function(fixed,
                 early_stopping_rounds = NULL,
                 cv_nfold = 10L,
                 extra_trees = TRUE,
-                bootstrap_method = c("povmap", "mdn"),
+                bootstrap_method = c("simulation", "povmap", "mdn"),
                 draw_weights = NULL,
                 area_draw_weight = c("population", "mdn_legacy"),
                 draw_households = NULL,
+                ea_noise_var = NULL,
+                psu = NULL,
+                sim_folds = 10L,
+                sim_condition = FALSE,
+                sim_detail = FALSE,
+                clip = "auto",
                 ...){
 
   #1. Initialize
@@ -799,7 +868,37 @@ xgb <- function(fixed,
   area_pool <- match.arg(area_pool)
   sub_pool <- match.arg(sub_pool)
   deflate_from <- match.arg(deflate_from)
+  bootstrap_method_default <- missing(bootstrap_method)
   bootstrap_method <- match.arg(bootstrap_method)
+  for (a in c("sim_condition", "sim_detail")) {
+    v <- get(a)
+    if (!is.logical(v) || length(v) != 1L || is.na(v)) stop(a, " must be TRUE or FALSE.", call. = FALSE)
+  }
+  if (bootstrap_method_default) {
+    ## The simulation is the default where its EA term can be built. Otherwise the out-of-fold residual
+    ## bootstrap of earlier versions runs, with a message, so that existing calls keep working.
+    if (!isTRUE(bootstrap)) {
+      bootstrap_method <- "povmap"
+    } else {
+      why <- NULL
+      if (is.null(ea_noise_var)) {
+        why <- "no ea_noise_var was given"
+      } else if (missing(sub_domains) || is.null(sub_domains) || anyDuplicated(as.character(smp_data[[sub_domains]]))) {
+        why <- "sub_domains is not the EA (one sample row per sub-domain)"
+      } else {
+        chk <- tryCatch(.xgb_check_sim(bootstrap_type, benchmark, configs, transformation, interval_scale, boot_estimates,
+                                       area_pool, sub_pool, area_deflate, sub_deflate, pool_tune, mdn_explicit, gb),
+                        error = function(e) conditionMessage(e))
+        if (is.character(chk)) why <- sub("^bootstrap_method = \"simulation\" ", "the call does not fit it: it ", chk)
+      }
+      if (!is.null(why)) {
+        message("xgb(): the default simulation intervals need the EA term, but ", why,
+                ". Using the out-of-fold residual bootstrap instead", if (!is.null(ea_noise_var) || !is.null(psu)) ", without ea_noise_var and psu",
+                ". Set bootstrap_method to choose explicitly.")
+        bootstrap_method <- "povmap"; ea_noise_var <- NULL; psu <- NULL
+      }
+    }
+  }
   if (bootstrap_method == "mdn") {
     .xgb_check_mdn(bootstrap_type, benchmark, configs, transformation, interval_scale, boot_estimates,
                    area_pool, sub_pool, area_deflate, sub_deflate, pool_tune, mdn_explicit)
@@ -812,6 +911,22 @@ xgb <- function(fixed,
       stop("draw_households must be the name of a column of smp_data.", call. = FALSE)
   } else if (!is.null(draw_weights)) {
     stop("draw_weights is used only with bootstrap_method = \"mdn\".", call. = FALSE)
+  }
+  if (bootstrap_method == "simulation") {
+    .xgb_check_sim(bootstrap_type, benchmark, configs, transformation, interval_scale, boot_estimates,
+                   area_pool, sub_pool, area_deflate, sub_deflate, pool_tune, mdn_explicit, gb)
+    area_pool <- "in_sample"; sub_pool <- "in_sample"
+    for (a in c("psu", "ea_noise_var")) {
+      v <- get(a)
+      if (!is.null(v) && is.character(v) && (length(v) != 1L || !v %in% names(smp_data)))
+        stop(a, " must be the name of a column of smp_data.", call. = FALSE)
+    }
+    if (!is.null(psu) && !is.character(psu)) stop("psu must be the name of a column of smp_data.", call. = FALSE)
+    if (!is.null(ea_noise_var) && !is.character(ea_noise_var) &&
+        !(is.numeric(ea_noise_var) && length(ea_noise_var) == 1L && is.finite(ea_noise_var) && ea_noise_var >= 0))
+      stop("ea_noise_var must be the name of a column of smp_data or one non-negative number.", call. = FALSE)
+  } else if (!is.null(psu) || !is.null(ea_noise_var)) {
+    stop("psu and ea_noise_var are used only with bootstrap_method = \"simulation\".", call. = FALSE)
   }
   area_draw_weight <- match.arg(area_draw_weight)
   if (area_draw_weight == "mdn_legacy") {
@@ -833,6 +948,13 @@ xgb <- function(fixed,
     interval_fns <- .interval_scale_fns(transformation)   # stops for transformations without a bounded, invertible form
   }
   out_call <- match.call()
+  # Without smp_weights every sample row weighs the same. A column of ones stands in for the weights,
+  # so the code below that reads the weights by column name works unchanged.
+  weights_given <- !is.null(smp_weights)
+  if (!weights_given) {
+    smp_weights <- ".povmap_unit_weight"
+    smp_data[[smp_weights]] <- 1
+  }
   # default to using sample weights for benchmarking if internal benchmarking
   if (is.null(benchmark_weights) & !is.null(smp_weights)) {
     benchmark_weights <- smp_weights
@@ -858,6 +980,21 @@ xgb <- function(fixed,
                        benchmark_type = benchmark_type,
                        variance_y = variance_y)
 
+  ## clip (default "auto"): the range the area estimates are clipped to, from the support of the outcome
+  ## (see .resolve_clip_range). NULL clips nothing, and then the output is that of povmap 1.0.8.9034.
+  area_clip <- .resolve_clip_range(clip, as.numeric(unlist(fwk$Y_smp, use.names = FALSE)), "clip")
+  clip_raw <- NULL   # the unclipped point estimates, filled by clip_domains_pred()
+  clip_domains_pred <- function(dp) {
+    ## clips the point estimates of domains_pred once, after the benchmark and after the bootstrap, keeping
+    ## the unclipped values in clip_raw (in the enclosing frame)
+    if (is.null(area_clip) || !is.null(clip_raw)) return(dp)
+    raw <- list(Domain = as.character(dp$domains), Mean = dp$hat_pc, Mean_agg = dp$hat)
+    if (!is.null(dp$hat_bench)) raw$Mean_bench <- dp$hat_bench
+    clip_raw <<- raw
+    for (cl in intersect(c("hat", "hat_pc", "hat_bench"), names(dp))) dp[[cl]] <- .clip_values(dp[[cl]], area_clip)
+    dp
+  }
+  clip_rep <- list()   # counts of clipped replicate values
 
   # 2. Obtain direct estimates
   #_____________________________________________________________________________
@@ -1008,7 +1145,7 @@ xgb <- function(fixed,
                            area_deflate = area_deflate, sub_deflate = sub_deflate, area_sampling_var = area_sampling_var,
                            sub_sampling_var = sub_sampling_var, pool_folds = pool_folds, pool_seed = pool_seed,
                            pool_fit_seed = pool_fit_seed, pool_tune = pool_tune, seed = seed,
-                           weighted_draw = (weightedBS == TRUE & !is.null(smp_weights)), impute_single_ea = impute_single_ea,
+                           weighted_draw = (weightedBS == TRUE & weights_given), impute_single_ea = impute_single_ea,
                            deflate_from = deflate_from, gb = .xgb_gb_single(gb))
     if (is.null(configs)) xgb_model <- pr$fits[[1]] else { cfg_fits <- pr$fits; xgb_model <- cfg_fits[[1]] }
     pools_record <- pr$record
@@ -1069,7 +1206,7 @@ xgb <- function(fixed,
   colnames(B_results) <- domains_pred$domains
 
   # Sample with probability proportional to sample weight if weightsBS = TRUE
-  if (weightedBS==T & !is.null(smp_weights)) {
+  if (weightedBS==T & weights_given) {
     #pop_subarea_d <- sub_domains_direct$smp_weights/sum(sub_domains_direct$smp_weights)
     pop_subarea_d <- xgb_model$wt_sub_domains/sum(xgb_model$wt_sub_domains)
     #domain_wts <- aggregate(sub_domains_direct$smp_weights,by=list(sub_domains_direct$domains),FUN=sum)$x
@@ -1555,6 +1692,22 @@ xgb <- function(fixed,
       ))
     }
 
+    ## clip: the replicates are clipped as the point estimate is, after their benchmark and any target
+    ## perturbation, so the variance and interval describe the clipped estimator. The truth is not clipped.
+    if (!is.null(area_clip)) {
+      rep_n <- function(m) { n <- .clip_count(m, area_clip); c(values = sum(!is.na(m)), n) }
+      clip_rep$estimate <- rep_n(B_results_pc)
+      B_results_pc <- .clip_values(B_results_pc, area_clip)
+      B_results <- .clip_values(B_results, area_clip)
+      if (!is.null(benchmark)) {
+        clip_rep$benchmarked <- rep_n(B_results_bench)
+        B_results_bench <- .clip_values(B_results_bench, area_clip)
+        B_results_bench_unperturbed <- .clip_values(B_results_bench_unperturbed, area_clip)
+        if (!is.null(B_results_truth)) clip_rep[["truth (not clipped)"]] <- rep_n(B_results_truth)
+      }
+      domains_pred <- clip_domains_pred(domains_pred)
+    }
+
     # Prepare results
     #_____________________________________________________________________________
     #results <- NULL
@@ -1634,6 +1787,7 @@ xgb <- function(fixed,
     } # close loop over areas
 
   } # close if bootstrap branch
+  domains_pred <- clip_domains_pred(domains_pred)
 
   #browser()
   sub_domains_direct$outcome_t <- transform_outcome(sub_domains_direct$outcome)$y
@@ -1650,7 +1804,52 @@ xgb <- function(fixed,
 
   #sub_domains_direct$hat <- back_transform_outcome(sub_domains_direct$outcome_t-xgb_model$resid_total)
 
-  if (bootstrap==T && bootstrap_method == "mdn") {
+  if (bootstrap==T && bootstrap_method == "simulation") {
+    ## simulation-based uncertainty, see R/xgb_sim.R
+    sp <- xgb_model$sub_predictions
+    het <- if (is.null(variance_y)) rep(1, nrow(fwk$smp_data)) else fwk$smp_data[, variance_y]^-0.5
+    w0 <- smp_weights_rescaled / mean(smp_weights_rescaled)
+    w_train <- w0 * het / mean(w0 * het)
+    dom_s <- as.character(sub_domains_direct$domains)
+    w_dom <- fwk$smp_weights_vec * ave(rep(1, length(dom_s)), dom_s, FUN = length) / ave(fwk$smp_weights_vec, dom_s, FUN = sum)
+    s2 <- if (is.null(ea_noise_var)) NULL else if (is.character(ea_noise_var)) as.numeric(fwk$smp_data[[ea_noise_var]]) else
+      rep(as.numeric(ea_noise_var), nrow(fwk$smp_data))
+    if (!is.null(s2) && (anyNA(s2) || any(s2 < 0))) stop("ea_noise_var must be non-negative, without NA.", call. = FALSE)
+    ## the draws refresh the first booster only: bagging (n_bag > 1) applies to the point estimate, as in megb()
+    bsts <- if (inherits(gb_fit, "povmap_gb")) gb_fit$models[1] else list(gb_fit)
+    S <- .megb_with_seed(if (is.null(seed)) sample.int(.Machine$integer.max, 1L) else as.integer(seed) + 104729L,
+      .xgb_sim_setup(bsts, params, nrounds, X_smp_xgb, transform_outcome(sub_domains_direct$outcome)$y, w_train, w_dom,
+                     dom_s, sub_domains_direct[[sub_domains]], X_pop_xgb, sp[[fwk$domains]], sp[[fwk$sub_domains]],
+                     as.numeric(sp[[fwk$pop_weights]]), as.numeric(sp$hat_t), transformation, sim_folds, s2,
+                     if (is.null(psu)) NULL else fwk$smp_data[[psu]], domains_pred$domains, condition = sim_condition))
+    sim <- .xgb_sim_draws(S, B, seed)
+    if (!is.null(area_clip)) {
+      clip_rep$simulation <- c(values = sum(!is.na(sim$theta)), .clip_count(sim$theta, area_clip))
+      sim$theta <- .clip_values(sim$theta, area_clip)
+    }
+    pt <- domains_pred[, "hat_pc"]
+    al <- (1 - conf_level) / 2
+    result <- list(
+      ind = data.frame(Domain = domains_pred$domains, Mean = pt, Mean_agg = domains_pred[, "hat"]),
+      var = data.frame(Domain = domains_pred$domains, Mean = rowMeans((sim$theta - pt)^2)),
+      CI  = data.frame(Domain = domains_pred$domains,
+                       Lower = apply(sim$theta, 1, stats::quantile, probs = al, names = FALSE),
+                       Upper = apply(sim$theta, 1, stats::quantile, probs = 1 - al, names = FALSE)),
+      yhat=data.frame(sub_domains_direct[,c(sub_domains,"hat")]),
+      model = xgb_fit,
+      smp_data =  smp_data,
+      out_call = out_call,
+      transformation = transformation,
+      framework = fwk,
+      bootstrap_method = "simulation",
+      sim_diag = list(shift = data.frame(Domain = domains_pred$domains, Shift = rowMeans(sim$theta) - pt),
+                      sigma_u2 = sim$sigma_u2, sigma_e2 = sim$sigma_e2, sigma_a2 = sim$sigma_a2, mu = sim$mu,
+                      ea_term = !is.null(s2), folds = S$K, condition = S$condition)
+    )
+    if (sim_detail) result$sim_diag$detail <- .xgb_sim_detail(S)
+    if (keep_replicates) result$replicates <- list(domains = as.character(domains_pred$domains), B = B,
+                                                   transformation = transformation, estimate = sim$theta)
+  } else if (bootstrap==T && bootstrap_method == "mdn") {
     ## the paper's residual bootstrap (Merfeld, Dang and Newhouse 2025), see .xgb_mdn_bootstrap()
     sp <- xgb_model$sub_predictions
     dw <- if (is.null(draw_weights)) fwk$smp_weights_vec else as.numeric(fwk$smp_data[[draw_weights]])
@@ -1830,6 +2029,34 @@ xgb <- function(fixed,
     result$gb <- gb
     result$bag_models <- gb_fit$models
     result$bag_rounds <- gb_fit$rounds
+  }
+
+  ## clip: every reported point estimate and interval bound. The table counts the areas whose unclipped estimate
+  ## was outside the range. bench_gap: how far clipping moved each benchmark group off its target.
+  if (!is.null(area_clip)) {
+    dom <- as.character(result$ind$Domain)
+    raw_of <- function(cl) {
+      if (!is.null(clip_raw[[cl]])) return(clip_raw[[cl]][match(dom, clip_raw$Domain)])
+      result$ind[[cl]]
+    }
+    raw <- list()
+    for (cl in intersect(c("Mean", "Mean_bench", "Mean_agg"), names(result$ind))) {
+      raw[[cl]] <- raw_of(cl)
+      result$ind[[cl]] <- .clip_values(result$ind[[cl]], area_clip)
+    }
+    for (cl in intersect(c("Lower", "Upper", "Lower_bench", "Upper_bench"), names(result$CI)))
+      result$CI[[cl]] <- .clip_values(result$CI[[cl]], area_clip)
+    info <- list(setting = clip, bounds = area_clip, areas = .clip_table(raw[intersect(c("Mean", "Mean_bench"), names(raw))], area_clip))
+    if (!is.null(raw$Mean_bench))
+      info$bench_gap <- .clip_bench_gap(dom, raw$Mean_bench, result$ind$Mean_bench, fwk, benchmark_level)
+    if (length(clip_rep)) {
+      info$replicates <- data.frame(matrix = names(clip_rep), values = vapply(clip_rep, `[[`, 0, "values"),
+                                    below = vapply(clip_rep, `[[`, 0, "below"), above = vapply(clip_rep, `[[`, 0, "above"),
+                                    stringsAsFactors = FALSE)
+      rownames(info$replicates) <- NULL
+    }
+    result$clip <- info
+    .clip_message("xgb", info$areas, area_clip)
   }
 
   class(result) <- c("xgb","povmap")

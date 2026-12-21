@@ -70,10 +70,16 @@ xgb(
   early_stopping_rounds = NULL,
   cv_nfold = 10L,
   extra_trees = TRUE,
-  bootstrap_method = c("povmap", "mdn"),
+  bootstrap_method = c("simulation", "povmap", "mdn"),
   draw_weights = NULL,
   area_draw_weight = c("population", "mdn_legacy"),
   draw_households = NULL,
+  ea_noise_var = NULL,
+  psu = NULL,
+  sim_folds = 10L,
+  sim_condition = FALSE,
+  sim_detail = FALSE,
+  clip = "auto",
   ...
 )
 }
@@ -89,7 +95,7 @@ must be numeric.}
 
 \item{smp_weights}{a character string containing the name of the variable that
 indicates weights in the \code{smp_data}. The variable has to be numeric.
-Defaults to \code{NULL}.}
+Defaults to \code{NULL}, which gives every sample row the same weight.}
 
 \item{pop_data}{a data frame that needs to comprise all variables including
 \code{domains} and \code{sub_domains}.}
@@ -520,7 +526,8 @@ averages runs that differ in their random cross-validation folds. With xgboost a
 rounds the boosters differ only through \code{subsample} and the column sampling, and with
 LightGBM also through the random thresholds of \code{extra_trees}. The random-number stream is
 put back after the first booster, so the draws that follow are those of \code{n_bag = 1}. As in
-\code{megb()}, the bootstrap refits and the fold fits of the out-of-fold pools use one booster.
+\code{megb()}, the bootstrap refits, the fold fits of the out-of-fold pools and the leaf refreshes of
+\code{bootstrap_method = "simulation"} use one booster (the first), so bagging changes the point estimate only.
 The point fit takes about \code{n_bag} times as long.}
 
 \item{early_stopping_rounds}{\code{NULL} (the default) trains every booster for \code{nrounds}
@@ -539,7 +546,10 @@ the point fit are returned in \code{bag_rounds}.}
 \code{megb()}) draws each split threshold at random (extremely randomized trees, Geurts et
 al. 2006). Ignored by xgboost, which has no such option.}
 
-\item{bootstrap_method}{\code{"povmap"} (the default) is the residual bootstrap described above.
+\item{bootstrap_method}{the interval method. \code{"simulation"} (described below) is the default when its EA term can be built, that is
+when \code{bootstrap = TRUE}, \code{ea_noise_var} is given, \code{sub_domains} is the EA (one sample row each) and the
+call fits its limits. Otherwise, when \code{bootstrap_method} is left unset, \code{xgb()} uses \code{"povmap"} with a
+message, so earlier calls give the results they gave before. \code{"povmap"} is the residual bootstrap described above.
 \code{"mdn"} is the residual bootstrap of Merfeld, Dang and Newhouse (2025), as in the replication
 script \code{xgbootstrap_weightedbs.R} of their REStat package. It is opt-in, for transformations
 \code{"no"} and \code{"arcsin"}, without benchmarking or \code{configs}. It differs in five ways.
@@ -560,7 +570,37 @@ population-weighted mean of the back-transformed cell predictions, without smear
 \code{center_residuals}, \code{interval_method} and the deflation arguments do not apply. The
 pools are returned in \code{mdn_pools}. In a synthetic test (16 samples, arcsin rate) the
 95 percent intervals covered the truth in 99.4 percent of sampled and 96.9 percent of unsampled
-domains. \code{"povmap"} with \code{area_pool = "in_sample"} covered 63 and 48 percent.}
+domains. \code{"povmap"} with \code{area_pool = "in_sample"} covered 63 and 48 percent.
+\code{"simulation"} differs from both. It draws the area means themselves. Each replication
+resamples the sample's PSUs (rows, without \code{psu}) within each domain and refreshes the leaf values of the
+boosters on the resample, keeping the trees' shapes. The variance components are estimated on a resample of whole
+domains, from the out-of-fold residuals of boosters that held each domain out (\code{sim_folds} domain folds). By
+default (\code{sim_condition = FALSE}) every domain is drawn like an unsampled one. Its model part comes from the
+point fit's boosters, and its effect is drawn from \eqn{N(0, \sigma_u^2)} without using its residuals. With
+\code{sim_condition = TRUE} a sampled domain's model part comes from the fold booster that held it out, and its
+effect is drawn given its residuals. Unsampled domains get the same draws under both settings. With
+\code{ea_noise_var} every census cell also gets an EA error with variance \eqn{\sigma_a^2}, as in the J3 bootstrap of
+\code{megb()}. Under \code{sim_condition = TRUE} a sampled cell's EA error is drawn given its own residual.
+\code{Mean} is \code{xgb()}'s point estimate, \code{var} is the mean squared deviation of the \code{B} draws from it,
+and the interval is the draws' percentile interval. Diagnostics are in \code{sim_diag}. It is for transformations
+\code{"no"} and \code{"arcsin"}, with \code{gbm_engine = "xgboost"} and no early stopping, benchmarking or
+\code{configs}. It takes about 15 leaf refreshes per replication.
+The unconditional default is conservative where the sample is informative. In the REStat check (Burkina Faso,
+Mozambique and two Tanzania outcomes, 15 samples each, 18 and 19 December 2026), conditional draws covered domains
+with two or more sampled EAs at 79 to 87 percent. Unconditional draws improved the interval score of these domains
+by 0.11 to 0.33 in three settings and tied in the fourth (Tanzania poverty), with intervals 0.17 to 0.23 wider. In
+Tanzania poverty the area variance is large relative to the EA variance, so the sample says much about each domain.
+There the unconditional intervals over-covered (98 percent, variance 2.3 times the MSE). Overall coverage was 91 to
+97 percent, against 85 to 90 percent for conditional draws. Neither setting can repair a total variance that is
+too small. Mozambique's domains with two or more EAs stayed at 87 percent coverage. Unsampled domains, which both settings
+draw alike, covered 85 percent in the Tanzania asset setting. The results that follow are for conditional draws, the default before
+1.0.8.9029. In a synthetic test (16 samples, 80 areas, EA-level rows with EA noise) the 95 percent intervals with
+\code{ea_noise_var} covered 93 percent of sampled and 94 percent of unsampled areas, against 99.8 and 96.6 percent for
+the out-of-fold default, and were half as wide in sampled areas.
+In the Malawi simulation (30 samples per design, EA layout) its sampled-TA coverage was 92 to 96 percent,
+but it under-covered unsampled TAs (86 and 88 percent), from a bias of the point fit in one region's unsampled
+TAs that no variance estimated from sampled TAs can show. The EA term needs
+\code{sub_domains} to be the EA, with one census row per EA.}
 
 \item{draw_weights}{with \code{bootstrap_method = "mdn"}, the name of a column of \code{smp_data} whose
 values set the draw probabilities of the residual pools. The paper uses the design weight times the
@@ -581,6 +621,41 @@ proportion to \eqn{w_j h_j}.}
 \item{draw_households}{with \code{area_draw_weight = "mdn_legacy"}, the name of a column of
 \code{smp_data} with the number of sampled households \eqn{h_j} in the row's EA. The design weight
 \eqn{w_j} is taken as the row's \code{draw_weights} divided by \eqn{h_j}.}
+
+\item{ea_noise_var}{with \code{bootstrap_method = "simulation"}, the sampling-noise variance \eqn{s_j^2} of each sample row's transformed outcome, as the name of a column of \code{smp_data} or one number. It turns on the EA term, which needs one sample row per census cell (\code{sub_domains} are EAs). \code{NULL} (the default) draws no EA term.}
+
+\item{psu}{with \code{bootstrap_method = "simulation"}, the name of a column of \code{smp_data} with PSU ids. Rows that share a PSU within a domain are resampled together. \code{NULL} (the default) resamples rows.}
+
+\item{sim_folds}{with \code{bootstrap_method = "simulation"}, the number of domain folds for the boosters that give the out-of-fold residuals and, with \code{sim_condition = TRUE}, the sampled domains' model part. Defaults to 10.}
+
+\item{sim_condition}{with \code{bootstrap_method = "simulation"}, whether sampled domains are drawn given their own residuals. \code{FALSE} (the default since 1.0.8.9029) draws every domain like an unsampled one, from the point fit with area and EA effects that do not use the domain's residuals. This is conservative where the sample is informative, that is where the area variance is large relative to the EA and sampling noise. \code{TRUE} gives the conditional draws of 1.0.8.9023 to 1.0.8.9028. Unsampled domains get the same draws under both settings. See \code{bootstrap_method}.}
+
+\item{sim_detail}{with \code{bootstrap_method = "simulation"}, \code{TRUE} adds \code{sim_diag$detail} for checks against census truth. It holds each census cell's domain, population weight and the base of the draws on the model scale, and each sample row's transformed outcome, out-of-fold prediction and noise variance. Defaults to \code{FALSE}.}
+
+\item{clip}{clipping of the area estimates to the valid range of the mean of the outcome.
+\code{"auto"} (the default) takes the range from the outcome of the estimation sample:
+\eqn{[0, 1]} when every value lies in \eqn{[0, 1]} (a share, a headcount or FGT rate, a
+Gini), \eqn{[0, \infty)} when every value is at least 0 (an income, a Theil index), and no
+clipping otherwise. A non-negative outcome that happens to lie in \eqn{[0, 1]} (for example an
+income scaled to that range) is then clipped at 1 too, and \code{clip = c(0, Inf)} or
+\code{clip = FALSE} overrides that. \code{TRUE} clips to \eqn{[0, 1]}, \code{FALSE} does not clip, and a
+vector \code{c(lower, upper)} clips to those bounds (\code{-Inf} and \code{Inf} allowed).
+The population mean of values in a range lies in that range, so moving an estimate outside it
+to the nearest bound never moves it away from the true area mean. Clipping is applied on the
+original scale, after the back-transformation and after benchmarking (the benchmark acts on
+the unclipped estimates), to \code{Mean}, \code{Mean_agg}, \code{Mean_bench} and the bounds of
+the intervals. With \code{bootstrap_method = "povmap"} each bootstrap replicate is clipped the
+same way, after its own benchmark and any benchmark-target perturbation, and with
+\code{"simulation"} each draw, so the variance and interval describe the clipped estimator.
+The bootstrap truth is not clipped, and neither are the replicates behind
+\code{Var_bench_unperturbed} or those of \code{bootstrap_method = "mdn"}, whose point
+estimate and bounds are clipped. The number of areas clipped per estimate and bound is
+returned in \code{clip$areas}, the number of clipped replicate values in
+\code{clip$replicates}, and a message reports any clipping. Clipping after benchmarking can
+move the benchmarked estimates of a benchmark group slightly off its target. That gap, the
+population-weighted mean of the group's benchmarked estimates after clipping minus the one
+before, is returned in \code{clip$bench_gap}. With \code{clip = FALSE} the output is that of
+povmap 1.0.8.9034.}
 
 \item{...}{additional parameters to be passed to \code{xgboost}.}
 

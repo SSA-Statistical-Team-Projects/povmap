@@ -1,7 +1,6 @@
 Package: povmap
 Title: Extension to the 'emdi' Package
-Version: 1.0.8.9022
-Date: 2026-10-20
+Version: 1.0.8.9037
 Authors@R: c(person("Ifeanyi", "Edochie", role="aut", email = "iedochie@worldbank.org"),
   person("David", "Newhouse", role=c("aut", "cre"), email = "dnewhouse@worldbank.org"), 
   person("Nora", "Würz", role="aut", email = "nora.wuerz@uni-bamberg.de"), 
@@ -77,4 +76,4 @@ Suggests:
     withr
 VignetteBuilder: R.rsp
 Remotes:
-    davidn10/megb
+    worldbank/fastmegb

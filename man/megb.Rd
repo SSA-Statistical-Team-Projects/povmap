@@ -49,13 +49,18 @@ megb(
   ea_noise_var = NULL,
   ea_id = NULL,
   ea_var = NULL,
+  ea_size = NULL,
+  ea_count = NULL,
   boot_synthetic = FALSE,
   ci_scale = c("original", "truncated", "logit"),
   tune = getOption("megb.tune", TRUE),
   tune_grid = NULL,
   tune_cores = NULL,
-  clip = FALSE,
+  clip = "auto",
+  clip_units = FALSE,
   n_bag = getOption("megb.n_bag", 5L),
+  tune_bags = getOption("megb.tune_bags", "chosen"),
+  bag_bootstrap = getOption("megb.bag_bootstrap"),
   uncertainty = c("bootstrap", "simulation"),
   psu = NULL,
   ...
@@ -188,6 +193,29 @@ effect.}
   every population row is its own EA and sampled EAs are drawn independently of the sample.}
 
 \item{ea_var}{optional \eqn{\sigma_a^2} on the model scale, used in place of the estimate.}
+
+\item{ea_size}{optional size of a census EA, for population data whose rows are units larger
+than EAs (for example Kebeles or wards), with \code{ea_id} naming those units in both data
+sets. Either a single positive number or the name of a column of \code{pop_data} that is
+constant within each unit (for example a different size for urban and rural units). It is
+in the units of \code{pop_weights} (persons when \code{pop_weights} counts persons, rows
+without \code{pop_weights}). Each unit \eqn{k} with population \eqn{N_k} then counts as
+\eqn{m_k = \max(1, \mathrm{round}(N_k / \mathrm{ea\_size}))} equal EAs, raised to the
+number of sample rows linked to it. Each sample row whose \code{ea_id} is a population unit
+is one of that unit's EAs, so several sample rows may share a unit id. The unit's EA error is
+the mean of its \eqn{m_k} EA errors, so a unit with area share \eqn{s_k} adds
+\eqn{\sigma_a^2 s_k^2 / m_k} to the truth's variance. This equals splitting each unit into
+\eqn{m_k} equal EA rows, without the extra rows. Point estimates do not change. Sample rows
+with no matching unit are drawn independently of the truth, and megb reports their number.
+Without \code{ea_size}, each \code{ea_id} is one EA and may appear in at most one sample row.
+\code{boot_diag$boot_area_var$ea_term} reports the number of units and of EAs.
+Give \code{ea_count} instead when the frame gives the number of EAs in each unit.}
+
+\item{ea_count}{optional name of a column of \code{pop_data} with the number of census EAs
+in each \code{ea_id} unit, from the sampling frame. Whole numbers of at least 1, constant
+within a unit. It is used as \eqn{m_k} directly (raised to the number of sample rows linked
+to the unit), and everything else works as with \code{ea_size}. Give \code{ea_size} or
+\code{ea_count}, not both.}
 
 \item{bootstrap_refit}{one of \code{"leaves_only"} (default),
 \code{"full"}, or \code{"lmm_only"}.
@@ -477,6 +505,37 @@ of the averaged estimate and likely overstates it slightly, since averaging lowe
 variance. \code{n_bag = 1} gives the results of earlier versions exactly. Needs fastmegb
 from 15 Dec 2026 when above 1. xgboost only.}
 
+\item{tune_bags}{which tuned settings the \code{n_bag} runs of the EM use. \code{"chosen"} (default,
+\code{getOption("megb.tune_bags", "chosen")}) fits every run with the setting the tuner chose,
+as before. \code{"finalists"} (opt-in, from 20 Dec 2026) gives the runs the tuner's finalists,
+the settings scored on every outer fold of every split (with the default search the reference
+and the 4 best on the first split), ordered with the chosen setting first and the others by
+their cross-validation score. Run 1 gets the first, run 2 the second, and so on, starting
+again from the chosen setting when there are fewer finalists than runs. The estimate then
+averages over the finalists with equal weight, so it depends less on which setting the tuning
+folds happen to favour. The bootstrap uses the runs' settings as set by \code{bag_bootstrap}
+(by default \code{"all"}).
+Each run's setting is
+recorded in \code{megb_model$tune$bags}. Needs \code{tune = TRUE} (otherwise every run uses
+\code{gradient_params}, with a message), a fastmegb with \code{megb_tune_bags()}, and
+\code{uncertainty = "bootstrap"}.}
+
+\item{bag_bootstrap}{how the bootstrap replicates use the \code{n_bag} runs of the EM. Each run
+draws its own cross-validation folds (and with \code{tune_bags = "finalists"} has its own
+setting), and the point estimate averages the runs. \code{"first"} refreshes the first run's
+trees only in every replicate, as before. \code{"rotate"} gives replicate \code{b} the run
+\code{((b - 1) mod n_bag) + 1}: the \code{"leaves_only"} bootstrap refreshes that run's trees
+only, and the full refit fits that run's setting only. Each replicate costs what it costs with \code{"first"}, but the one-time setup covers every run, and
+the replicates spread evenly over the runs, so the MSE averages over their folds (and
+settings) instead of resting on one run's folds. Each replicate is still a single-run
+estimate, so the MSE is that of one run and likely overstates the MSE of the average slightly.
+\code{"all"} refreshes (or refits) every run in every replicate and averages them as the point
+estimate does, so the MSE is that of the estimator. On a census of 1 million rows (B = 20, fastmegb with megb_leaf_aggregate()) a whole run took 434 s with
+\code{"first"}, 451 s with \code{"rotate"} and 459 s with \code{"all"}. \code{NULL} (default, \code{getOption("megb.bag_bootstrap")}) means \code{"all"} (from
+21 Dec 2026, David; \code{"first"} gives the earlier results). With
+\code{tune_bags = "chosen"} the full refit draws new folds in every replicate already, so there
+only \code{"all"} changes it (\code{n_bag} runs per replicate).}
+
 \item{uncertainty}{one of \code{"bootstrap"} (default) or \code{"simulation"} (opt-in, from
 17 Dec 2026). \code{"bootstrap"} is the parametric bootstrap set by \code{bootstrap_refit}
 and \code{boot_truth}. \code{"simulation"} draws the area means themselves, given the
@@ -501,18 +560,45 @@ estimate's target, and \code{perturb_benchmark} is not available.}
 \code{uncertainty = "simulation"}. Rows of one area with the same id are resampled
 together. Without it, every sample row is its own PSU, as for an EA-level model.}
 
-\item{clip}{bounds for the back-transformed unit predictions, applied before they are
+\item{clip}{clipping of the area estimates to the valid range of the mean of the outcome.
+\code{"auto"} (the default) takes the range from the outcome \eqn{y} of the estimation
+sample: \eqn{[0, 1]} when every \eqn{y} lies in \eqn{[0, 1]} (a 0/1 indicator, a share, a
+headcount or FGT rate, a Gini), \eqn{[0, \infty)} when every \eqn{y} is at least 0 (an
+income, a Theil index), and no clipping otherwise. \code{TRUE} clips to \eqn{[0, 1]},
+\code{FALSE} does not clip, and a vector \code{c(lower, upper)} clips to those bounds
+(\code{-Inf} and \code{Inf} allowed). The population mean of values in a range lies in that
+range, so moving an estimate outside it to the nearest bound never moves it away from the
+true area mean. The bounds are those of the outcome's support, not its sample minimum and
+maximum, which the population can pass. A non-negative outcome that happens to lie in
+\eqn{[0, 1]} (for example an income scaled to that range) is then clipped at 1 too, and
+\code{clip = c(0, Inf)} or \code{clip = FALSE} overrides that. Clipping is applied on the original scale, after the
+back-transformation and after benchmarking (the benchmark acts on the unclipped estimates),
+to \code{Mean}, \code{Mean_bench} and the bounds of the intervals. Each bootstrap replicate
+(and each draw of \code{uncertainty = "simulation"}) is clipped the same way, after its own
+benchmark and any benchmark-target perturbation, so the reported MSE, variance and interval
+describe the clipped estimator. The bootstrap truth is not clipped. The number of areas
+clipped per estimate and bound is returned in \code{clip$areas}, the number of clipped
+replicate values in \code{clip$replicates}, and a message reports any clipping. Clipping
+after benchmarking can move the benchmarked estimates of a benchmark group slightly off
+its target. That gap, the population-weighted mean of the group's benchmarked estimates
+after clipping minus the one before, is returned in \code{clip$bench_gap}. With
+\code{clip = FALSE} the output is that of povmap 1.0.8.9034. Until 1.0.8.9034 this
+argument clipped the unit predictions, which is now \code{clip_units}. For one release,
+passing \code{clip = TRUE} or bounds gives a warning that says so.}
+
+\item{clip_units}{bounds for the back-transformed unit predictions, applied before they are
 aggregated to domain means. \code{FALSE} (the default) does not clip. \code{TRUE} clips to
 [0, 1], for a rate or a poverty indicator modelled with \code{transformation = "no"}, and a
 vector \code{c(lower, upper)} clips to those bounds. Without clipping, the booster and the area
-effect can predict a unit rate below 0 or above 1, and a domain mean can then fall outside
-[0, 1]. The same bounds apply to the unit predictions of every bootstrap replicate and to
-the replicate's simulated unit truth, so the estimate and its truth are on the same footing.
-Clipping turns off the leaf-level aggregation of the \code{"leaves_only"} bootstrap
+effect can predict a unit rate below 0 or above 1. The same bounds apply to the unit
+predictions of every bootstrap replicate and to the replicate's simulated unit truth, so the
+estimate and its truth are on the same footing. Clipping the units turns off the leaf-level
+aggregation of the \code{"leaves_only"} bootstrap
 (\code{povmap.leaves_only.leaf_aggregate}), which needs a linear back-transformation, so
 that bootstrap predicts every population row in each replicate. The arcsin and logistic
 transformations keep their predictions in [0, 1] by themselves. The number of clipped unit predictions of the
-point estimate is returned in \code{n_clipped}, and the bounds in \code{clip}.}
+point estimate is returned in \code{n_clipped}, and the bounds in \code{clip_units}. Named
+\code{clip} until povmap 1.0.8.9034.}
 
 \item{perturb_benchmark}{logical, default \code{FALSE}. If \code{TRUE}, the benchmarked
 bootstrap replicates are perturbed by the sampling error of the benchmark target,
