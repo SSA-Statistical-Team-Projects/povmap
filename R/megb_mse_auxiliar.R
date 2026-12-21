@@ -517,8 +517,23 @@ ran_comp <- function(unit_pred_smp, smp_data, Y, dom_name, error_sd,
 # (out-of-fold) and, with predict, its domains' population means (leaf
 # aggregation) or rows, in the order of CFB$pos_all / CFB$ip_all.
 .megb_fold_boot_step <- function(CFB, X_smp, X_pop, y, w, refresh = TRUE, use_leaf = TRUE,
-                                 predict = FALSE, predict_unsampled = FALSE) {
+                                 predict = FALSE, predict_unsampled = FALSE, pop = TRUE) {
+  # pop = FALSE (per-row path only, .megb_pop_batch()): skip the population predictions and return the refreshed
+  # fold models (fbs), which .megb_bag_fill_pop() predicts for a batch of replicates at once.
   oof <- rep(NA_real_, length(y)); un <- wt <- gp <- list()
+  if (!pop) {
+    if (use_leaf) stop("internal: pop = FALSE is for the per-row path only.")
+    fbs <- vector("list", length(CFB$folds))
+    for (k in seq_along(CFB$folds)) {
+      f  <- CFB$folds[[k]]
+      fb <- if (refresh) .megb_refresh(f$bst, X_smp[f$tr, , drop = FALSE], y[f$tr],
+                                       if (is.null(w)) NULL else w[f$tr], f$nr, f$Ltr) else f$bst
+      oof[f$ho] <- .megb_boot_predict(fb, X_smp[f$ho, , drop = FALSE])
+      fbs[[k]] <- fb
+    }
+    if (anyNA(oof)) stop("leaves_only bootstrap: a sample row was held out by no fold model.")
+    return(list(oof = oof, fbs = fbs))
+  }
   .u <- predict_unsampled && length(CFB$posU)
   uu <- uw <- if (.u) numeric(length(CFB$posU)) else NULL
   ug <- if (.u && !use_leaf) numeric(length(CFB$ipU)) else NULL
@@ -575,13 +590,13 @@ ran_comp <- function(unit_pred_smp, smp_data, Y, dom_name, error_sd,
 # refreshed on, and the number of iterations.
 .megb_leaf_em <- function(CFB, X_smp, X_pop, y, w_ref, fit_data, lmm_formula, w_lmm,
                           use_leaf, predict, predict_unsampled, max_iterations, error_tolerance,
-                          start_re = NULL) {
+                          start_re = NULL, pop = TRUE) {
   if (is.null(error_tolerance)) error_tolerance <- .megb_em_error_tolerance
   # start_re (opt-in, options(povmap.leaves_only.em_start = "point"), EM only): start the EM from
   # the point fit's random effect per sample row instead of a random-effect-only fit on y*.
   step <- function(target) .megb_fold_boot_step(CFB, X_smp, X_pop, target, w_ref, refresh = TRUE,
                                                  use_leaf = use_leaf, predict = predict,
-                                                 predict_unsampled = predict_unsampled)
+                                                 predict_unsampled = predict_unsampled, pop = pop)
   if (max_iterations < 1L) {
     cfr <- step(y)
     return(list(cfr = cfr, lmer = .megb_oof_re_fit(fit_data, lmm_formula, y - cfr$oof, w_lmm),

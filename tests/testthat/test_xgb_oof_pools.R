@@ -249,7 +249,9 @@ test_that("deflation means use the weights the bootstrap draws the pool with (wt
   vt <- vapply(names(v), function(nm) v[[nm]] * povmap:::.perturb_slope(est[[nm]], sqrt(v[[nm]]), "arcsin", povmap:::arcsin_transform)^2, 1)
   fac <- function(w) { msr <- weighted.mean(base$resid_domains^2, w); msv <- weighted.mean(vt[base$domains], w); sqrt(max(msr - msv, 0) / msr) }
   f_boot <- fac(base$wt_domains); f_unw <- fac(rep(1, length(base$wt_domains)))
-  expect_gt(abs(f_boot - f_unw), 1e-3)                                           # the weighting matters in this example
+  ## the weighting matters in this example: the two factors differ by far more than the 1e-10 tolerance of the checks below
+  ## (by 0.00068 with xgboost 3.4.2, by more with 3.2.0.1; the exact gap depends on the fitted residuals)
+  expect_gt(abs(f_boot - f_unw), 1e-5)
   e <- pool_fit(d, area_pool = "out_of_fold", area_deflate = TRUE, area_sampling_var = v)
   expect_equal(e$pools$configs[[1]]$area_deflation$factor, f_boot, tolerance = 1e-10)
   ## weightedBS = FALSE: the bootstrap draws the pool with equal probabilities, and so the means are unweighted
