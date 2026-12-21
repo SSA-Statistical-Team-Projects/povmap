@@ -261,6 +261,12 @@ xgb_cv <- function(fixed,
     all_predictions <- do.call(rbind, Filter(is.data.frame, all_predictions_list))
 
   } else {
+    # PSOCK workers are fresh R sessions and do not inherit this session's options. xgb() takes some of
+    # its defaults from options (xgb.gbm_engine, xgb.n_bag), so pass the xgb.* and povmap.* options on,
+    # or the folds would be fitted with other settings than with cpus = 1.
+    session_opts <- options()
+    session_opts <- session_opts[grepl("^(xgb|povmap)\\.", names(session_opts))]
+
     # Parallel execution with foreach
     all_predictions <- foreach::foreach(
       fold = 1:folds,
@@ -274,6 +280,8 @@ xgb_cv <- function(fixed,
       .errorhandling = "remove",
       .options.snow = snow_opts
     ) %dopar% {
+
+      options(session_opts)
 
       # Identify held-out domains
       holdout_domains <- fold_assignment$Domain[fold_assignment$fold == fold]
