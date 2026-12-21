@@ -113,6 +113,9 @@ megb_recompute_uncertainty <- function(fit, mse_type = NULL, ci_type = NULL, con
       if (min(y_obs) >= 0) lo <- pmax(lo, 0)
       if (min(y_obs) >= 0 && max(y_obs) <= 1) hi <- pmin(hi, 1)
     }
+    # clip (megb() from 1.0.8.9036): the fit's clipping range, as megb() applies it to the bounds
+    cb <- fit$clip$bounds
+    if (!is.null(cb)) { lo <- .clip_values(lo, cb); hi <- .clip_values(hi, cb) }
     list(lo = lo, hi = hi)
   }
   tab <- function(est_df, mfun) {

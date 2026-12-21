@@ -65,6 +65,18 @@ test_that("megb clips a bounded mean, its benchmark, replicates and interval, an
   expect_identical(a$n_areas[a$estimate == "Mean_bench" & a$bound == "lower"], sum(m0$ind$Mean_bench < 0))
   ci <- unlist(m1$CI[, c("Lower", "Upper", "Lower_bench", "Upper_bench")])
   expect_true(all(ci >= 0 & ci <= 1))
+  # CI_bench, returned on its own, holds the same clipped bounds as CI's benchmarked columns (unclipped until 1.0.8.9040)
+  expect_gt(sum(m0$CI_bench$Lower < 0), 0)
+  k <- match(m1$CI$Domain, m1$CI_bench$Domain)
+  expect_identical(m1$CI_bench$Lower[k], m1$CI$Lower_bench)
+  expect_identical(m1$CI_bench$Upper[k], m1$CI$Upper_bench)
+  expect_identical(m1$ind_bench$Mean, m1$ind$Mean_bench[match(m1$ind_bench$Domain, m1$ind$Domain)])
+  # megb_recompute_uncertainty() clips the bounds it rebuilds with the fit's range
+  rc <- povmap::megb_recompute_uncertainty(m1, mse_type = "var", ci_type = "normal")
+  rb <- unlist(c(rc$CI[, c("Lower", "Upper", "Lower_bench", "Upper_bench")], rc$CI_bench[, c("Lower", "Upper")]))
+  expect_true(all(rb >= 0 & rb <= 1))
+  r0 <- povmap::megb_recompute_uncertainty(m0, mse_type = "var", ci_type = "normal")
+  expect_gt(sum(r0$CI$Lower < 0), 0)
   # the replicates are clipped, the truth is not
   r <- m1$clip$replicates
   expect_true(all(c("tau_b_orig", "tau_b_bench", "tau_star_orig_unb (not clipped)") %in% r$matrix))
@@ -78,6 +90,16 @@ test_that("megb clips a bounded mean, its benchmark, replicates and interval, an
   expect_true(all(g$gap >= 0))    # only estimates below 0 were raised
   wm <- tapply(m0$ind$Mean_bench, d$pop$st[match(m0$ind$Domain, d$pop$dom)], mean)
   expect_equal(g$Mean_bench_before_clip, as.numeric(wm[g$st]))
+})
+
+test_that("the crossfit table of predict_sampled = \"crossfit\" is clipped as the estimates are", {
+  skip_on_cran(); skip_if_not_installed("fastmegb")
+  d <- clip_data(8, "share")
+  m <- suppressMessages(clip_fit(d, predict_sampled = "crossfit"))
+  cf <- m$crossfit$ind
+  expect_identical(cf$Mean, m$ind$Mean[match(cf$Domain, m$ind$Domain)])
+  v <- unlist(cf[, intersect(c("Mean", "Mean_full", "Mean_crossfit", "Mean_foldmean"), names(cf))])
+  expect_true(all(v[!is.na(v)] >= 0 & v[!is.na(v)] <= 1))
 })
 
 test_that("megb clips a headcount to [0, 1] and a Theil index at 0 only", {
