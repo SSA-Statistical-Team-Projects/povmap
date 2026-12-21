@@ -49,8 +49,8 @@ test_that("tune_bags = \"finalists\" fits each run with a finalist and the boots
   expect_identical(vapply(bp, `[[`, 0, "max_depth"), tu$bags$max_depth)
   expect_true(nrow(f$var) == nrow(f$ind) && all(is.finite(f$var$Mean)) && all(f$var$Mean > 0))
   expect_false(isTRUE(all.equal(f$ind$Mean, tb_fit(3)$ind$Mean)))
-  # "all" refreshes every run in each replicate: same point estimate, different bootstrap
-  g <- tb_fit(3, "finalists", bag_bootstrap = "all")
+  # "all" (the default) refreshes every run in each replicate; "rotate" one run per replicate: same point estimate, different bootstrap
+  g <- tb_fit(3, "finalists", bag_bootstrap = "rotate")
   expect_identical(g$ind, f$ind)
   expect_true(all(is.finite(g$var$Mean)) && all(g$var$Mean > 0))
   expect_false(isTRUE(all.equal(g$var, f$var)))
@@ -75,11 +75,12 @@ test_that("tune_bags = \"finalists\" with the full refit runs every setting in e
   }
 })
 
-test_that("bag_bootstrap with tune_bags = \"chosen\": first is the default, rotate and all use the other runs", {
+test_that("bag_bootstrap with tune_bags = \"chosen\": all is the default, first is the old path, rotate and all use the other runs", {
   skip_on_cran()
+  expect_identical(tb_fit(3, "chosen")$var, tb_fit(3, "chosen", bag_bootstrap = "all")$var)
   for (leaf in c(TRUE, FALSE)) {
-    a <- tb_fit(3, "chosen", leaf = leaf)
-    f <- tb_fit(3, "chosen", leaf = leaf, bag_bootstrap = "first")    # through the per-run path, run 1 only
+    a <- local({ o <- options(megb.bag_bootstrap = "first"); on.exit(options(o)); tb_fit(3, "chosen", leaf = leaf) })
+    f <- tb_fit(3, "chosen", leaf = leaf, bag_bootstrap = "first")
     expect_identical(f$ind, a$ind)
     expect_equal(f$var, a$var, tolerance = 1e-12); expect_equal(f$CI, a$CI, tolerance = 1e-12)
     for (bb in c("rotate", "all")) {
@@ -88,8 +89,8 @@ test_that("bag_bootstrap with tune_bags = \"chosen\": first is the default, rota
       expect_true(all(is.finite(r$var$Mean)) && !isTRUE(all.equal(r$var$Mean, a$var$Mean)))
     }
   }
-  # full refit: "rotate" and "first" are the default refit (one run, new folds), "all" refits n_bag runs
-  a <- tb_fit(2, "chosen", refit = "full")
+  # full refit: "rotate" and "first" refit one run (new folds), "all" refits n_bag runs
+  a <- tb_fit(2, "chosen", refit = "full", bag_bootstrap = "first")
   r <- tb_fit(2, "chosen", refit = "full", bag_bootstrap = "rotate")
   expect_identical(r$var, a$var)
   g <- tb_fit(2, "chosen", refit = "full", bag_bootstrap = "all")

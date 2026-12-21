@@ -352,6 +352,20 @@ ran_comp <- function(unit_pred_smp, smp_data, Y, dom_name, error_sd,
 .megb_leaf_aggregator_forest <- function(f, X_pop, dom_idx, n_dom, pw = NULL) {
   n  <- nrow(X_pop); nt <- length(f$leaf_start)
   w  <- if (is.null(pw)) rep(1, n) else as.numeric(pw)
+  # Default from 20 Dec 2026 (David), when fastmegb has megb_leaf_aggregate(): the compiled routine counts the (domain, leaf)
+  # cells in one pass, multithreaded over domains (options(povmap.leaves_only.fused_nthread), default 1), with the same cells,
+  # counts and weight sums for any thread count and platform. About 8 times faster on one thread. The cells come in another
+  # order, so the replicate's domain sums differ from the R path below in the last digits (around 1e-15).
+  # options(povmap.leaves_only.fused = FALSE) restores the R path.
+  if (!isFALSE(getOption("povmap.leaves_only.fused", TRUE)) &&
+      "megb_leaf_aggregate" %in% getNamespaceExports("fastmegb")) {
+    A <- fastmegb::megb_leaf_aggregate(f, X_pop, dom_idx, n_dom, weights = w,
+                                       nthread = getOption("povmap.leaves_only.fused_nthread", 1L))
+    return(list(g = A$leaf, n = A$n, w = A$w, GD = collapse::GRP(A$group),
+                n_dom = n_dom, n_leaves = f$n_leaves,
+                nd = tabulate(dom_idx, n_dom), sw = collapse::fsum(w, dom_idx, use.g.names = FALSE),
+                weighted = !is.null(pw)))
+  }
   step <- max(1L, as.integer(2e7 %/% max(1L, nt)))
   pd <- pg <- pn <- pw_ <- list()
   for (a in seq(1L, n, by = step)) {
