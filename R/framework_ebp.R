@@ -74,6 +74,7 @@ framework_ebp <- function(fixed, pop_data, pop_domains, pop_subdomains, smp_data
   if (na.rm == TRUE) {
     pop_data <- na.omit(pop_data)
     smp_data <- na.omit(smp_data)
+    ebp_check_domains(pop_data, pop_domains, smp_data, smp_domains)
   } else if (any(is.na(pop_data)) || any(is.na(smp_data))) {
     stop(strwrap(prefix = " ", initial = "",
                  "EBP does not work with missing values. Set na.rm = TRUE in

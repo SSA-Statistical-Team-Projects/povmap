@@ -2,8 +2,20 @@
 # ebp function.
 
 
+# The sample may contain only domains that are in the population. Run on the data the model uses, after rows with
+# missing values are dropped.
+ebp_check_domains <- function(pop_data, pop_domains, smp_data, smp_domains) {
+  out <- setdiff(unique(as.character(smp_data[[smp_domains]])), unique(as.character(pop_data[[pop_domains]])))
+  if (length(out)) {
+    stop(strwrap(prefix = " ", initial = "",
+                 paste0("The sample data contains domains that are not contained in the population data (after rows
+                 with missing values are removed): ", paste(utils::head(out, 5), collapse = ", "),
+                        if (length(out) > 5) ", ..." else "", ".")), call. = FALSE)
+  }
+}
+
 # Function called in ebp
-ebp_check1 <- function(fixed, pop_data, pop_domains, smp_data, smp_domains, L,transformation) {
+ebp_check1 <- function(fixed, pop_data, pop_domains, smp_data, smp_domains, L,transformation, na.rm = FALSE) {
   if (is.null(fixed) || !inherits(fixed, "formula")) {
     stop("Fixed must be a formula object. See also help(ebp).")
   }
@@ -39,7 +51,9 @@ ebp_check1 <- function(fixed, pop_data, pop_domains, smp_data, smp_domains, L,tr
                  must be at least 0. See also help(ebp)."))
   }
 
-  if (!all(unique(as.character(smp_data[[smp_domains]])) %in%
+  ## With na.rm = TRUE the rows with missing values are dropped first, and framework_ebp() runs this check on the rows
+  ## that remain (ebp_check_domains()), so a sample row that na.rm drops anyway does not stop the call here.
+  if (!isTRUE(na.rm) && !all(unique(as.character(smp_data[[smp_domains]])) %in%
     unique(as.character(pop_data[[pop_domains]])))) {
     stop(strwrap(prefix = " ", initial = "",
                 "The sample data contains domains that are not contained in the
