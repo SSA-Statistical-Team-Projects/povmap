@@ -76,14 +76,21 @@ test_that("nothing is checked when the perturbation is off", {
 test_that("allow_zero_benchmark_se = TRUE proceeds deliberately, with a warning, and the zero group is unperturbed", {
   d <- make_guard_data()
   se <- c(R1 = 0.05, R2 = 0, R3 = 0.05)
-  expect_warning(fit <- suppressMessages(fit_guard(d, se, allow_zero_benchmark_se = TRUE)), "R2")
+  expect_warning(fit <- suppressMessages(fit_guard(d, se, allow_zero_benchmark_se = TRUE, keep_replicates = TRUE)), "R2")
   doms_r2 <- unique(d$pop$dom[d$pop$reg == "R2"])
   v <- fit$var$Var_bench[match(doms_r2, fit$var$Domain)]
   vu <- fit$Var_bench_unperturbed$Var_bench_unperturbed[match(doms_r2, fit$Var_bench_unperturbed$Domain)]
   expect_equal(v, vu, tolerance = 1e-12)                                                   # nothing was added for R2
-  doms_r1 <- unique(d$pop$dom[d$pop$reg == "R1"])
-  expect_true(all(fit$var$Var_bench[match(doms_r1, fit$var$Domain)] >
-                  fit$Var_bench_unperturbed$Var_bench_unperturbed[match(doms_r1, fit$Var_bench_unperturbed$Domain)]))
+  ## R1 (SE 0.05) is perturbed: its draws are not zero, its replicates move, and its domains' variance rises on average.
+  ## With B = 30 a single domain's variance can still come out a little lower, because the shared draw can be negatively
+  ## correlated with that domain's own replicate spread (one R1 domain did with xgboost 3.4.2), so the check is on the mean.
+  r <- fit$replicates
+  expect_gt(sd(r$benchmark_perturbation[, "R1"]), 0)
+  expect_true(all(r$benchmark_perturbation[, "R2"] == 0))
+  doms_r1 <- unique(d$pop$dom[d$pop$reg == "R1"]); j1 <- match(doms_r1, r$domains)
+  expect_gt(max(abs(r$benchmarked[, j1] - r$benchmarked_unperturbed[, j1])), 1e-3)
+  expect_gt(mean(fit$var$Var_bench[match(doms_r1, fit$var$Domain)]),
+            mean(fit$Var_bench_unperturbed$Var_bench_unperturbed[match(doms_r1, fit$Var_bench_unperturbed$Domain)]))
 })
 
 test_that("the internal Horvitz-Thompson fallback is guarded the same way", {
