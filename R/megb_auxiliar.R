@@ -273,7 +273,7 @@ data_info <- function(dom_name, pop, smp) {
   if (is.null(clip) || isFALSE(clip)) return(NULL)
   if (isTRUE(clip)) return(c(0, 1))
   if (!is.numeric(clip) || length(clip) != 2L || anyNA(clip) || clip[1] > clip[2])
-    stop("clip must be TRUE, FALSE or a vector c(lower, upper) with lower <= upper.")
+    stop("clip_units must be TRUE, FALSE or a vector c(lower, upper) with lower <= upper.")
   as.numeric(clip)
 }
 
@@ -307,8 +307,8 @@ data_info <- function(dom_name, pop, smp) {
   if (length(msgs))
     warning("The outcome lies in [0, 1], but some estimates do not. ", paste(msgs, collapse = "; "),
             ". The estimates are left unchanged. ",
-            if (clipped) "The unit predictions were clipped to [0, 1], so benchmarking moved these estimates. Consider another benchmark_type, or transformation = \"arcsin\" or \"logistic\"."
-            else "Clip the unit predictions with clip = TRUE, or use transformation = \"arcsin\" or \"logistic\".",
+            if (clipped) "The unit predictions were clipped to [0, 1], so benchmarking moved these estimates. Use clip = \"auto\" to clip the area estimates, another benchmark_type, or transformation = \"arcsin\" or \"logistic\"."
+            else "Clip the area estimates with clip = \"auto\" (the default), or use transformation = \"arcsin\" or \"logistic\".",
             call. = FALSE)
   invisible(NULL)
 }

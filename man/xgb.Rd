@@ -79,6 +79,7 @@ xgb(
   sim_folds = 10L,
   sim_condition = FALSE,
   sim_detail = FALSE,
+  clip = "auto",
   ...
 )
 }
@@ -630,6 +631,31 @@ proportion to \eqn{w_j h_j}.}
 \item{sim_condition}{with \code{bootstrap_method = "simulation"}, whether sampled domains are drawn given their own residuals. \code{FALSE} (the default since 1.0.8.9029) draws every domain like an unsampled one, from the point fit with area and EA effects that do not use the domain's residuals. This is conservative where the sample is informative, that is where the area variance is large relative to the EA and sampling noise. \code{TRUE} gives the conditional draws of 1.0.8.9023 to 1.0.8.9028. Unsampled domains get the same draws under both settings. See \code{bootstrap_method}.}
 
 \item{sim_detail}{with \code{bootstrap_method = "simulation"}, \code{TRUE} adds \code{sim_diag$detail} for checks against census truth. It holds each census cell's domain, population weight and the base of the draws on the model scale, and each sample row's transformed outcome, out-of-fold prediction and noise variance. Defaults to \code{FALSE}.}
+
+\item{clip}{clipping of the area estimates to the valid range of the mean of the outcome.
+\code{"auto"} (the default) takes the range from the outcome of the estimation sample:
+\eqn{[0, 1]} when every value lies in \eqn{[0, 1]} (a share, a headcount or FGT rate, a
+Gini), \eqn{[0, \infty)} when every value is at least 0 (an income, a Theil index), and no
+clipping otherwise. A non-negative outcome that happens to lie in \eqn{[0, 1]} (for example an
+income scaled to that range) is then clipped at 1 too, and \code{clip = c(0, Inf)} or
+\code{clip = FALSE} overrides that. \code{TRUE} clips to \eqn{[0, 1]}, \code{FALSE} does not clip, and a
+vector \code{c(lower, upper)} clips to those bounds (\code{-Inf} and \code{Inf} allowed).
+The population mean of values in a range lies in that range, so moving an estimate outside it
+to the nearest bound never moves it away from the true area mean. Clipping is applied on the
+original scale, after the back-transformation and after benchmarking (the benchmark acts on
+the unclipped estimates), to \code{Mean}, \code{Mean_agg}, \code{Mean_bench} and the bounds of
+the intervals. With \code{bootstrap_method = "povmap"} each bootstrap replicate is clipped the
+same way, after its own benchmark and any benchmark-target perturbation, and with
+\code{"simulation"} each draw, so the variance and interval describe the clipped estimator.
+The bootstrap truth is not clipped, and neither are the replicates behind
+\code{Var_bench_unperturbed} or those of \code{bootstrap_method = "mdn"}, whose point
+estimate and bounds are clipped. The number of areas clipped per estimate and bound is
+returned in \code{clip$areas}, the number of clipped replicate values in
+\code{clip$replicates}, and a message reports any clipping. Clipping after benchmarking can
+move the benchmarked estimates of a benchmark group slightly off its target. That gap, the
+population-weighted mean of the group's benchmarked estimates after clipping minus the one
+before, is returned in \code{clip$bench_gap}. With \code{clip = FALSE} the output is that of
+povmap 1.0.8.9034.}
 
 \item{...}{additional parameters to be passed to \code{xgboost}.}
 
