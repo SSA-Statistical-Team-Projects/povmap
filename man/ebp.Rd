@@ -47,11 +47,13 @@ ebp(
   gls_error_var = "henderson",
   gls_negative_var = "truncate",
   household_errors = "normal",
+  household_error_draws = "equal",
   area_effects = "normal",
   max_components = 2,
   draw_coefficients = NULL,
   draw_variance_components = FALSE,
   uncertainty = "bootstrap",
+  insample_area_effects = "recompute",
   data.table = FALSE,
   indicators = NULL,
   model_parameters = NULL,
@@ -176,7 +178,10 @@ Defaults to \code{NULL}.}
 \item{pop_weights}{a character string containing the name of a variable that
 indicates population weights in the populatation data. If a character string
 is provided weighted indicators are estimated using population weights.
-The variable has to be numeric. Defaults to \code{NULL}.}
+The variable has to be numeric and non-negative. A household with weight zero is
+simulated like any other but does not count in the indicators, so an indicator can
+be restricted to a subset of the census without changing the random draws.
+Defaults to \code{NULL}.}
 
 \item{MSE_pop_weights}{a character string containing the name of a variable 
 that indicates population weights to be used for MSE estimation. When constructing 
@@ -297,9 +302,21 @@ either way. Refused with any other \code{weights_type}.}
 
 \item{household_errors}{a character string, \code{"normal"} or \code{"empirical"}.
 Empirical household errors are drawn from the GLS residuals, centered within each
-area by the weighted area mean and rescaled to the Henderson III unit variance.
+area and rescaled to the Henderson III unit variance, both under the draw
+probabilities set by \code{household_error_draws}.
 Defaults to \code{"normal"}. Options other than the defaults need
 \code{weights_type = "gls"}, a one-fold model and \code{L > 0}.}
+
+\item{household_error_draws}{a character string, \code{"equal"} or \code{"weighted"}.
+It sets the probabilities with which empirical household errors are drawn from the
+residual pool. The pool is centered within each area and rescaled to the unit variance
+under the same probabilities, so the drawn errors have mean zero and the Henderson III
+variance. With \code{"equal"} every sampled household is drawn with equal probability
+and the pool is centered on unweighted area means, as in Stata's \code{sae}. With
+\code{"weighted"} households are drawn in proportion to the survey weights used in the
+fit (rescaled to mean one within each area when \code{rescale_weights = TRUE}), and the
+pool is centered on weighted area means. It has an effect only when
+\code{household_errors = "empirical"}. Defaults to \code{"equal"}.}
 
 \item{area_effects}{a character string, \code{"normal"} or \code{"mixture"}.
 The mixture is fitted to the weighted area-mean residuals, with each area's
@@ -317,6 +334,14 @@ draws the coefficients from a normal distribution with the GLS covariance
 \code{gls_vcov}, and the in-sample area effects are recomputed from the draw.
 The default \code{NULL} means \code{TRUE} when \code{uncertainty = "simulation"}
 and \code{FALSE} otherwise.}
+
+\item{insample_area_effects}{a character string, \code{"recompute"} or \code{"hold"}.
+It sets what a coefficient draw does to the area effects of sampled areas. With
+\code{"recompute"} they are recomputed from the drawn coefficients. With
+\code{"hold"} they stay at their fitted values and only the fixed part
+\eqn{X\beta} of the census predictions moves, as in the ELL method. It has an
+effect only when \code{draw_coefficients} is \code{TRUE}. Defaults to
+\code{"recompute"}.}
 
 \item{draw_variance_components}{a logical. If \code{TRUE}, each Monte Carlo
 population draws the variance components from their sampling distribution.
