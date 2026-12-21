@@ -649,14 +649,18 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
                   boot_synthetic = boot_synthetic, benchmark_fn = benchmark_fn, bm_target = bm_target, smp_data = smp_data,
                   bag_mode = bag_bootstrap,
                   opt_em = getOption("povmap.leaves_only.em", FALSE), opt_em_start = getOption("povmap.leaves_only.em_start", "fit"))
+        S$pop_batch <- .megb_pop_batch(S)   # decided here, so that the workers follow this session's option
         if (!is.null(bootstrap_cores) && bootstrap_cores > 1) {
           message("leaves_only bootstrap: ", B, " replicates over ", length(S$bags), " runs of the EM on ", bootstrap_cores, " workers")
           boots_models <- .megb_leaf_rep_parallel(B, S, bootstrap_cores)
         } else {
-          boots_models <- lapply(seq_len(B), function(i) {
-            if (i %% max(1L, B %/% 10L) == 0L) message("leaves_only bootstrap iteration ", i, " of ", B)
-            r <- .megb_leaf_rep_bags(i, S); r$fail <- NULL; r
-          })
+          # Replicates in batches of .megb_pop_batch(S) (1 when the population predictions are not batched); the
+          # results do not depend on the batch size.
+          nb <- max(1L, S$pop_batch)
+          boots_models <- unlist(lapply(split(seq_len(B), ceiling(seq_len(B) / nb)), function(idx) {
+            for (i in idx) if (i %% max(1L, B %/% 10L) == 0L) message("leaves_only bootstrap iteration ", i, " of ", B)
+            lapply(.megb_leaf_rep_bags_batch(idx, S), function(r) { r$fail <- NULL; r })
+          }), recursive = FALSE, use.names = FALSE)
         }
         return(.mse_megb_collate(
           boots_models = boots_models, tau_star = tau_star, pop_data = pop_data,

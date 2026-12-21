@@ -136,6 +136,8 @@ Set R_LIBS / R_PROFILE_USER so that the workers see the same library first.", ca
   if (is.null(S$bags)) .megb_leaf_rep(i, S) else .megb_leaf_rep_bags(i, S)   # bags: tune_bags = "finalists"
 }
 
+.megb_par_run_batch <- function(idx) .megb_leaf_rep_bags_batch(idx, get("S", envir = .megb_par_env))
+
 # Start the PSOCK cluster, retrying after a short pause: makeCluster() can fail on a busy machine when the port it picked is taken (seen once in testing).
 .megb_make_cluster <- function(cores, tries = 3L, pause = 5) {
   err <- NULL
@@ -163,6 +165,14 @@ Set R_LIBS / R_PROFILE_USER so that the workers see the same library first.", ca
   # straight into the socket, which crashed (segfault in serialize()) in a cloud build with xgboost 3.1.2.
   parallel::clusterCall(cl, .megb_par_init, serialize(S, NULL), .megb_pkg_id())
   # An error that the replicate does not catch stops the whole call here, as it stops the sequential loop; the error text comes from the worker.
+  # With batched population predictions (.megb_pop_batch(), bags path) each task is a batch of replicates, at most
+  # one per worker and round; otherwise each task is one replicate. The results do not depend on the batching.
+  nb <- if (is.null(S$bags)) 0L else .megb_pop_batch(S)
+  if (nb > 0L) {
+    nb <- max(1L, min(nb, ceiling(B / cores)))
+    res <- unlist(parallel::parLapplyLB(cl, split(seq_len(B), ceiling(seq_len(B) / nb)), .megb_par_run_batch),
+                  recursive = FALSE, use.names = FALSE)
+  } else
   res <- parallel::parLapplyLB(cl, seq_len(B), .megb_par_run, chunk.size = 2L)
   failed <- vapply(res, function(r) is.null(r$Mean_boot), NA)
   if (any(failed)) {   # the sequential loop message()s these; a worker's messages never reach the console, so say it here
@@ -214,15 +224,52 @@ Set R_LIBS / R_PROFILE_USER so that the workers see the same library first.", ca
 
 # One replicate over all runs. S: as for .megb_leaf_rep(), with bags (from .megb_bag_boot_setup()) and lmm_w (the weights
 # of the random-effect fits, as the sequential default passes them).
-.megb_leaf_rep_bags <- function(i, S) {
+.megb_leaf_rep_bags <- function(i, S) .megb_leaf_rep_bags_batch(i, S)[[1L]]
+
+# Population predictions in batches (21 Dec 2026). With a back-transformation other than the identity (log, for example)
+# the replicate needs the booster part of every census row, so each replicate predicted every row once per fold model
+# (and, for unsampled areas, once for each of the cv_nfold fold models), for every run of the EM. A replicate changes only
+# the leaf values of the trees, so a row falls in the same leaves in every replicate. .megb_bag_fill_pop() therefore
+# predicts the rows for a batch of replicates at once with fastmegb::megb_predict_leaf_values(), which walks each tree
+# once per row and adds the leaf values of every replicate of the batch, in the same order as predict(), so every
+# replicate's result is the same to the last bit. It also skips the full booster's prediction of the rows that the
+# fold models' predictions replace (all of them under the defaults predict_sampled = "crossfit" and
+# predict_unsampled = "foldmean"). Used for LightGBM forests with the per-row path when fastmegb has
+# megb_predict_leaf_values(); options(povmap.leaves_only.pop_batch = FALSE) restores the replicate-by-replicate
+# predictions, and a number sets the batch size (default 10 replicates).
+.megb_pop_batch <- function(S) {
+  if (!is.null(S$pop_batch)) return(S$pop_batch)
+  o <- getOption("povmap.leaves_only.pop_batch", 10L)
+  if (isFALSE(o) || is.null(o) || isTRUE(S$use_leaf)) return(0L)
+  n <- if (isTRUE(o)) 10L else suppressWarnings(as.integer(o))
+  if (length(n) != 1L || is.na(n) || n < 1L) return(0L)
+  ok <- all(vapply(S$bags, function(bg) inherits(bg$orig_booster, "megb_forest") &&
+                     all(vapply(bg$CFB$folds, function(f) inherits(f$bst, "megb_forest"), NA)), NA)) &&
+        "megb_predict_leaf_values" %in% getNamespaceExports("fastmegb")
+  if (ok) n else 0L
+}
+
+# Replicates idx (a batch) over all runs; a list of replicate results in the order of idx.
+.megb_leaf_rep_bags_batch <- function(idx, S) {
+  batch <- .megb_pop_batch(S) > 0L
+  reps <- lapply(idx, function(i) .megb_bag_rep_parts(i, S, defer_pop = batch))
+  if (batch) reps <- .megb_bag_fill_pop(reps, S)
+  lapply(seq_along(idx), function(r) {
+    if (!is.null(reps[[r]]$failed)) return(reps[[r]]$failed)
+    .megb_bag_rep_finish(idx[r], reps[[r]], S)
+  })
+}
+
+# The runs of replicate i up to the population predictions: refreshed fold models and full booster, random-effect fit.
+# defer_pop = TRUE leaves the population predictions to .megb_bag_fill_pop() and keeps the refreshed forests instead.
+.megb_bag_rep_parts <- function(i, S, defer_pop = FALSE) {
   X_smp_mat <- S$X_smp_mat; X_pop_mat <- S$X_pop_mat; y_star_smp <- S$y_star_smp; w_ref <- S$w_ref
-  .use_leaf <- S$use_leaf; .cfp <- S$cfp; .cfu <- S$cfu; pop_dom_idx <- S$pop_dom_idx; pw_pop <- S$pw_pop
+  .use_leaf <- S$use_leaf; .cfp <- S$cfp; .cfu <- S$cfu
   corrected_bt <- S$corrected_bt; domains <- S$domains; newdat_d <- S$newdat_d
-  agg_dom <- function(v) .megb_agg_dom(v, pop_dom_idx, pw_pop)
   empty <- function(msg) {
     message("  ", msg)
-    list(Mean_boot = NULL, Mean_boot_orig = NULL, Mean_boot_bench = NULL,
-         error_sd_boot = NA_real_, ran_eff_sd_boot = NA_real_, em_iterations = NA_integer_, fail = msg)
+    list(failed = list(Mean_boot = NULL, Mean_boot_orig = NULL, Mean_boot_bench = NULL,
+                       error_sd_boot = NA_real_, ran_eff_sd_boot = NA_real_, em_iterations = NA_integer_, fail = msg))
   }
   y_i <- y_star_smp[, i]
   # bag_bootstrap = "rotate": replicate i uses run ((i - 1) mod n_bag) + 1 only; "all": every run, averaged; "first": run 1
@@ -236,40 +283,93 @@ Set R_LIBS / R_PROFILE_USER so that the workers see the same library first.", ca
                     use_leaf = .use_leaf, predict = .cfp, predict_unsampled = .cfu,
                     max_iterations = if (isFALSE(S$opt_em)) 0L else S$MaxIterations,
                     error_tolerance = S$ErrorTolerance,
-                    start_re = if (identical(S$opt_em_start, "point")) S$unit_pred_smp - S$gb_smp else NULL),
+                    start_re = if (identical(S$opt_em_start, "point")) S$unit_pred_smp - S$gb_smp else NULL,
+                    pop = !defer_pop),
       error = function(e) e)
     if (inherits(em, "error")) return(empty(paste0("leaf EM failed at iter ", i, ", run ", b, ": ", conditionMessage(em))))
     gb_ref <- tryCatch(.megb_refresh(bg$orig_booster, X_smp_mat, em$target, w_ref, bg$orig_nrounds, bg$L_full),
                        error = function(e) e)
     if (inherits(gb_ref, "error")) return(empty(paste0("refresh failed at iter ", i, ", run ", b, ": ", conditionMessage(gb_ref))))
-    LM <- NULL; gb_pop_boot <- NULL
-    if (.use_leaf) LM <- .megb_leaf_domain_means(bg$LA, gb_ref)
-    else gb_pop_boot <- as.numeric(.megb_boot_predict(gb_ref, X_pop_mat))
+    LM <- NULL; gb_pop_boot <- NULL; fbs <- NULL
     cfr <- em$cfr
-    if (.cfp && .use_leaf) {
-      LM$unweighted[CFB$pos_all] <- cfr$unweighted
-      LM$weighted[CFB$pos_all]   <- cfr$weighted
-    } else if (.cfp) {
-      gb_pop_boot[CFB$ip_all] <- cfr$gb_pop
-    }
-    if (.cfu && length(CFB$posU) && .use_leaf) {
-      LM$unweighted[CFB$posU] <- cfr$u_unweighted
-      LM$weighted[CFB$posU]   <- cfr$u_weighted
-    } else if (.cfu && length(CFB$posU)) {
-      gb_pop_boot[CFB$ipU] <- cfr$u_gb_pop
+    if (defer_pop) {
+      fbs <- cfr$fbs
+    } else {
+      if (.use_leaf) LM <- .megb_leaf_domain_means(bg$LA, gb_ref)
+      else gb_pop_boot <- as.numeric(.megb_boot_predict(gb_ref, X_pop_mat))
+      if (.cfp && .use_leaf) {
+        LM$unweighted[CFB$pos_all] <- cfr$unweighted
+        LM$weighted[CFB$pos_all]   <- cfr$weighted
+      } else if (.cfp) {
+        gb_pop_boot[CFB$ip_all] <- cfr$gb_pop
+      }
+      if (.cfu && length(CFB$posU) && .use_leaf) {
+        LM$unweighted[CFB$posU] <- cfr$u_unweighted
+        LM$weighted[CFB$posU]   <- cfr$u_weighted
+      } else if (.cfu && length(CFB$posU)) {
+        gb_pop_boot[CFB$ipU] <- cfr$u_gb_pop
+      }
     }
     lmer_boot <- em$lmer
     if (is.null(lmer_boot)) return(empty(paste0("no random-effect fit at iter ", i, ", run ", b)))
     re_per_d <- stats::predict(lmer_boot, newdata = newdat_d, allow.new.levels = TRUE)
     vc <- as.data.frame(lme4::VarCorr(lmer_boot))
     parts[[j]] <- list(
-      LM = LM, gb_pop = gb_pop_boot,
+      run = b, LM = LM, gb_pop = gb_pop_boot, gb_ref = if (defer_pop) gb_ref else NULL, fbs = fbs,
       u_d = as.numeric(re_per_d) - as.numeric(lme4::fixef(lmer_boot))[1],
       s2u = vc$vcov[1], s2e = stats::sigma(lmer_boot)^2, iter = em$iterations,
       rv = if (!is.null(corrected_bt) && !.use_leaf) .megb_re_var(corrected_bt, lmer_boot, domains) else NULL,
       rv_syn = if (isTRUE(S$boot_synthetic) && !is.null(corrected_bt) && !.use_leaf)
                  .megb_re_var(corrected_bt, lmer_boot, rep(".synthetic.", length(domains))) else NULL)
   }
+  list(parts = parts)
+}
+
+# The population predictions of a batch of replicates (from .megb_bag_rep_parts(defer_pop = TRUE)), run by run. Each
+# replicate gets gb_sum, the sum over its runs (in run order) of the run's booster part of every population row, as
+# Reduce(`+`) over the runs' gb_pop vectors gives it; the forests are then dropped.
+.megb_bag_fill_pop <- function(reps, S) {
+  X_pop <- S$X_pop_mat; n_pop <- nrow(X_pop)
+  ok <- which(vapply(reps, function(r) is.null(r$failed), NA))
+  pred <- function(model, forests, rows) fastmegb::megb_predict_leaf_values(model, X_pop, forests, rows = rows)
+  for (b in seq_along(S$bags)) {
+    use <- lapply(ok, function(r) which(vapply(reps[[r]]$parts, function(p) identical(p$run, b), NA)))
+    has <- ok[lengths(use) > 0L]
+    if (!length(has)) next
+    jj <- vapply(use[lengths(use) > 0L], `[`, 0L, 1L)
+    getp <- function(f) lapply(seq_along(has), function(q) f(reps[[has[q]]]$parts[[jj[q]]]))
+    bg <- S$bags[[b]]; CFB <- bg$CFB
+    G <- matrix(NA_real_, n_pop, length(has))
+    covered <- c(if (S$cfp) CFB$ip_all, if (S$cfu && length(CFB$posU)) CFB$ipU)
+    unc <- if (length(covered)) which(!(seq_len(n_pop) %in% covered)) else seq_len(n_pop)
+    if (length(unc)) G[unc, ] <- pred(bg$orig_booster, getp(function(p) p$gb_ref), unc)
+    if (S$cfp) for (k in seq_along(CFB$folds)) {
+      f <- CFB$folds[[k]]
+      if (length(f$ip)) G[f$ip, ] <- pred(f$bst, getp(function(p) p$fbs[[k]]), f$ip)
+    }
+    if (S$cfu && length(CFB$posU)) {
+      ug <- matrix(0, length(CFB$ipU), length(has))
+      for (k in seq_along(CFB$folds))
+        ug <- ug + pred(CFB$folds[[k]]$bst, getp(function(p) p$fbs[[k]]), CFB$ipU)
+      G[CFB$ipU, ] <- ug / length(CFB$folds)
+    }
+    for (q in seq_along(has)) {
+      r <- has[q]
+      reps[[r]]$gb_sum <- if (is.null(reps[[r]]$gb_sum)) G[, q] else reps[[r]]$gb_sum + G[, q]
+      reps[[r]]$parts[[jj[q]]]$gb_ref <- NULL; reps[[r]]$parts[[jj[q]]]$fbs <- NULL
+    }
+    rm(G)
+  }
+  reps
+}
+
+# The rest of replicate i: average the runs, back-transform, benchmark.
+.megb_bag_rep_finish <- function(i, rep, S) {
+  parts <- rep$parts
+  y_star_smp <- S$y_star_smp
+  .use_leaf <- S$use_leaf; pop_dom_idx <- S$pop_dom_idx; pw_pop <- S$pw_pop
+  corrected_bt <- S$corrected_bt; domains <- S$domains
+  agg_dom <- function(v) .megb_agg_dom(v, pop_dom_idx, pw_pop)
   avg <- function(f) Reduce(`+`, lapply(parts, f)) / length(parts)
   u_d_boot <- avg(function(p) p$u_d)
   if (.use_leaf) {
@@ -278,7 +378,7 @@ Set R_LIBS / R_PROFILE_USER so that the workers see the same library first.", ca
     gb_pop_boot <- NULL
     gb_pop_d_mean_boot <- lm_unw
   } else {
-    gb_pop_boot <- avg(function(p) p$gb_pop)
+    gb_pop_boot <- if (!is.null(rep$gb_sum)) rep$gb_sum / length(parts) else avg(function(p) p$gb_pop)
     gb_pop_d_mean_boot <- as.numeric(tapply(gb_pop_boot, pop_dom_idx, mean))
   }
   mean_boot_t <- gb_pop_d_mean_boot + u_d_boot
