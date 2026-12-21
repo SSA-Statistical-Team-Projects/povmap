@@ -691,6 +691,30 @@ ht_var_weighted_mean <- function(y, w, g) {
 #' @param sim_folds with \code{bootstrap_method = "simulation"}, the number of domain folds for the boosters that give the out-of-fold residuals and, with \code{sim_condition = TRUE}, the sampled domains' model part. Defaults to 10.
 #' @param sim_condition with \code{bootstrap_method = "simulation"}, whether sampled domains are drawn given their own residuals. \code{FALSE} (the default since 1.0.8.9029) draws every domain like an unsampled one, from the point fit with area and EA effects that do not use the domain's residuals. This is conservative where the sample is informative, that is where the area variance is large relative to the EA and sampling noise. \code{TRUE} gives the conditional draws of 1.0.8.9023 to 1.0.8.9028. Unsampled domains get the same draws under both settings. See \code{bootstrap_method}.
 #' @param sim_detail with \code{bootstrap_method = "simulation"}, \code{TRUE} adds \code{sim_diag$detail} for checks against census truth. It holds each census cell's domain, population weight and the base of the draws on the model scale, and each sample row's transformed outcome, out-of-fold prediction and noise variance. Defaults to \code{FALSE}.
+#' @param clip clipping of the area estimates to the valid range of the mean of the outcome.
+#'   \code{"auto"} (the default) takes the range from the outcome of the estimation sample:
+#'   \eqn{[0, 1]} when every value lies in \eqn{[0, 1]} (a share, a headcount or FGT rate, a
+#'   Gini), \eqn{[0, \infty)} when every value is at least 0 (an income, a Theil index), and no
+#'   clipping otherwise. A non-negative outcome that happens to lie in \eqn{[0, 1]} (for example an
+#'   income scaled to that range) is then clipped at 1 too, and \code{clip = c(0, Inf)} or
+#'   \code{clip = FALSE} overrides that. \code{TRUE} clips to \eqn{[0, 1]}, \code{FALSE} does not clip, and a
+#'   vector \code{c(lower, upper)} clips to those bounds (\code{-Inf} and \code{Inf} allowed).
+#'   The population mean of values in a range lies in that range, so moving an estimate outside it
+#'   to the nearest bound never moves it away from the true area mean. Clipping is applied on the
+#'   original scale, after the back-transformation and after benchmarking (the benchmark acts on
+#'   the unclipped estimates), to \code{Mean}, \code{Mean_agg}, \code{Mean_bench} and the bounds of
+#'   the intervals. With \code{bootstrap_method = "povmap"} each bootstrap replicate is clipped the
+#'   same way, after its own benchmark and any benchmark-target perturbation, and with
+#'   \code{"simulation"} each draw, so the variance and interval describe the clipped estimator.
+#'   The bootstrap truth is not clipped, and neither are the replicates behind
+#'   \code{Var_bench_unperturbed} or those of \code{bootstrap_method = "mdn"}, whose point
+#'   estimate and bounds are clipped. The number of areas clipped per estimate and bound is
+#'   returned in \code{clip$areas}, the number of clipped replicate values in
+#'   \code{clip$replicates}, and a message reports any clipping. Clipping after benchmarking can
+#'   move the benchmarked estimates of a benchmark group slightly off its target. That gap, the
+#'   population-weighted mean of the group's benchmarked estimates after clipping minus the one
+#'   before, is returned in \code{clip$bench_gap}. With \code{clip = FALSE} the output is that of
+#'   povmap 1.0.8.9034.
 #' @section Out-of-fold residual pools, usage:
 #' \preformatted{
 #' tune <- xgb_tune(fixed, smp_data, smp_weights = "wt", domains = "dom",
@@ -825,6 +849,7 @@ xgb <- function(fixed,
                 sim_folds = 10L,
                 sim_condition = FALSE,
                 sim_detail = FALSE,
+                clip = "auto",
                 ...){
 
   #1. Initialize
@@ -955,6 +980,21 @@ xgb <- function(fixed,
                        benchmark_type = benchmark_type,
                        variance_y = variance_y)
 
+  ## clip (default "auto"): the range the area estimates are clipped to, from the support of the outcome
+  ## (see .resolve_clip_range). NULL clips nothing, and then the output is that of povmap 1.0.8.9034.
+  area_clip <- .resolve_clip_range(clip, as.numeric(unlist(fwk$Y_smp, use.names = FALSE)), "clip")
+  clip_raw <- NULL   # the unclipped point estimates, filled by clip_domains_pred()
+  clip_domains_pred <- function(dp) {
+    ## clips the point estimates of domains_pred once, after the benchmark and after the bootstrap, keeping
+    ## the unclipped values in clip_raw (in the enclosing frame)
+    if (is.null(area_clip) || !is.null(clip_raw)) return(dp)
+    raw <- list(Domain = as.character(dp$domains), Mean = dp$hat_pc, Mean_agg = dp$hat)
+    if (!is.null(dp$hat_bench)) raw$Mean_bench <- dp$hat_bench
+    clip_raw <<- raw
+    for (cl in intersect(c("hat", "hat_pc", "hat_bench"), names(dp))) dp[[cl]] <- .clip_values(dp[[cl]], area_clip)
+    dp
+  }
+  clip_rep <- list()   # counts of clipped replicate values
 
   # 2. Obtain direct estimates
   #_____________________________________________________________________________
@@ -1652,6 +1692,22 @@ xgb <- function(fixed,
       ))
     }
 
+    ## clip: the replicates are clipped as the point estimate is, after their benchmark and any target
+    ## perturbation, so the variance and interval describe the clipped estimator. The truth is not clipped.
+    if (!is.null(area_clip)) {
+      rep_n <- function(m) { n <- .clip_count(m, area_clip); c(values = sum(!is.na(m)), n) }
+      clip_rep$estimate <- rep_n(B_results_pc)
+      B_results_pc <- .clip_values(B_results_pc, area_clip)
+      B_results <- .clip_values(B_results, area_clip)
+      if (!is.null(benchmark)) {
+        clip_rep$benchmarked <- rep_n(B_results_bench)
+        B_results_bench <- .clip_values(B_results_bench, area_clip)
+        B_results_bench_unperturbed <- .clip_values(B_results_bench_unperturbed, area_clip)
+        if (!is.null(B_results_truth)) clip_rep[["truth (not clipped)"]] <- rep_n(B_results_truth)
+      }
+      domains_pred <- clip_domains_pred(domains_pred)
+    }
+
     # Prepare results
     #_____________________________________________________________________________
     #results <- NULL
@@ -1731,6 +1787,7 @@ xgb <- function(fixed,
     } # close loop over areas
 
   } # close if bootstrap branch
+  domains_pred <- clip_domains_pred(domains_pred)
 
   #browser()
   sub_domains_direct$outcome_t <- transform_outcome(sub_domains_direct$outcome)$y
@@ -1766,6 +1823,10 @@ xgb <- function(fixed,
                      as.numeric(sp[[fwk$pop_weights]]), as.numeric(sp$hat_t), transformation, sim_folds, s2,
                      if (is.null(psu)) NULL else fwk$smp_data[[psu]], domains_pred$domains, condition = sim_condition))
     sim <- .xgb_sim_draws(S, B, seed)
+    if (!is.null(area_clip)) {
+      clip_rep$simulation <- c(values = sum(!is.na(sim$theta)), .clip_count(sim$theta, area_clip))
+      sim$theta <- .clip_values(sim$theta, area_clip)
+    }
     pt <- domains_pred[, "hat_pc"]
     al <- (1 - conf_level) / 2
     result <- list(
@@ -1968,6 +2029,34 @@ xgb <- function(fixed,
     result$gb <- gb
     result$bag_models <- gb_fit$models
     result$bag_rounds <- gb_fit$rounds
+  }
+
+  ## clip: every reported point estimate and interval bound. The table counts the areas whose unclipped estimate
+  ## was outside the range. bench_gap: how far clipping moved each benchmark group off its target.
+  if (!is.null(area_clip)) {
+    dom <- as.character(result$ind$Domain)
+    raw_of <- function(cl) {
+      if (!is.null(clip_raw[[cl]])) return(clip_raw[[cl]][match(dom, clip_raw$Domain)])
+      result$ind[[cl]]
+    }
+    raw <- list()
+    for (cl in intersect(c("Mean", "Mean_bench", "Mean_agg"), names(result$ind))) {
+      raw[[cl]] <- raw_of(cl)
+      result$ind[[cl]] <- .clip_values(result$ind[[cl]], area_clip)
+    }
+    for (cl in intersect(c("Lower", "Upper", "Lower_bench", "Upper_bench"), names(result$CI)))
+      result$CI[[cl]] <- .clip_values(result$CI[[cl]], area_clip)
+    info <- list(setting = clip, bounds = area_clip, areas = .clip_table(raw[intersect(c("Mean", "Mean_bench"), names(raw))], area_clip))
+    if (!is.null(raw$Mean_bench))
+      info$bench_gap <- .clip_bench_gap(dom, raw$Mean_bench, result$ind$Mean_bench, fwk, benchmark_level)
+    if (length(clip_rep)) {
+      info$replicates <- data.frame(matrix = names(clip_rep), values = vapply(clip_rep, `[[`, 0, "values"),
+                                    below = vapply(clip_rep, `[[`, 0, "below"), above = vapply(clip_rep, `[[`, 0, "above"),
+                                    stringsAsFactors = FALSE)
+      rownames(info$replicates) <- NULL
+    }
+    result$clip <- info
+    .clip_message("xgb", info$areas, area_clip)
   }
 
   class(result) <- c("xgb","povmap")

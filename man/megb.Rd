@@ -56,7 +56,8 @@ megb(
   tune = getOption("megb.tune", TRUE),
   tune_grid = NULL,
   tune_cores = NULL,
-  clip = FALSE,
+  clip = "auto",
+  clip_units = FALSE,
   n_bag = getOption("megb.n_bag", 5L),
   tune_bags = getOption("megb.tune_bags", "chosen"),
   bag_bootstrap = getOption("megb.bag_bootstrap"),
@@ -559,18 +560,45 @@ estimate's target, and \code{perturb_benchmark} is not available.}
 \code{uncertainty = "simulation"}. Rows of one area with the same id are resampled
 together. Without it, every sample row is its own PSU, as for an EA-level model.}
 
-\item{clip}{bounds for the back-transformed unit predictions, applied before they are
+\item{clip}{clipping of the area estimates to the valid range of the mean of the outcome.
+\code{"auto"} (the default) takes the range from the outcome \eqn{y} of the estimation
+sample: \eqn{[0, 1]} when every \eqn{y} lies in \eqn{[0, 1]} (a 0/1 indicator, a share, a
+headcount or FGT rate, a Gini), \eqn{[0, \infty)} when every \eqn{y} is at least 0 (an
+income, a Theil index), and no clipping otherwise. \code{TRUE} clips to \eqn{[0, 1]},
+\code{FALSE} does not clip, and a vector \code{c(lower, upper)} clips to those bounds
+(\code{-Inf} and \code{Inf} allowed). The population mean of values in a range lies in that
+range, so moving an estimate outside it to the nearest bound never moves it away from the
+true area mean. The bounds are those of the outcome's support, not its sample minimum and
+maximum, which the population can pass. A non-negative outcome that happens to lie in
+\eqn{[0, 1]} (for example an income scaled to that range) is then clipped at 1 too, and
+\code{clip = c(0, Inf)} or \code{clip = FALSE} overrides that. Clipping is applied on the original scale, after the
+back-transformation and after benchmarking (the benchmark acts on the unclipped estimates),
+to \code{Mean}, \code{Mean_bench} and the bounds of the intervals. Each bootstrap replicate
+(and each draw of \code{uncertainty = "simulation"}) is clipped the same way, after its own
+benchmark and any benchmark-target perturbation, so the reported MSE, variance and interval
+describe the clipped estimator. The bootstrap truth is not clipped. The number of areas
+clipped per estimate and bound is returned in \code{clip$areas}, the number of clipped
+replicate values in \code{clip$replicates}, and a message reports any clipping. Clipping
+after benchmarking can move the benchmarked estimates of a benchmark group slightly off
+its target. That gap, the population-weighted mean of the group's benchmarked estimates
+after clipping minus the one before, is returned in \code{clip$bench_gap}. With
+\code{clip = FALSE} the output is that of povmap 1.0.8.9034. Until 1.0.8.9034 this
+argument clipped the unit predictions, which is now \code{clip_units}. For one release,
+passing \code{clip = TRUE} or bounds gives a warning that says so.}
+
+\item{clip_units}{bounds for the back-transformed unit predictions, applied before they are
 aggregated to domain means. \code{FALSE} (the default) does not clip. \code{TRUE} clips to
 [0, 1], for a rate or a poverty indicator modelled with \code{transformation = "no"}, and a
 vector \code{c(lower, upper)} clips to those bounds. Without clipping, the booster and the area
-effect can predict a unit rate below 0 or above 1, and a domain mean can then fall outside
-[0, 1]. The same bounds apply to the unit predictions of every bootstrap replicate and to
-the replicate's simulated unit truth, so the estimate and its truth are on the same footing.
-Clipping turns off the leaf-level aggregation of the \code{"leaves_only"} bootstrap
+effect can predict a unit rate below 0 or above 1. The same bounds apply to the unit
+predictions of every bootstrap replicate and to the replicate's simulated unit truth, so the
+estimate and its truth are on the same footing. Clipping the units turns off the leaf-level
+aggregation of the \code{"leaves_only"} bootstrap
 (\code{povmap.leaves_only.leaf_aggregate}), which needs a linear back-transformation, so
 that bootstrap predicts every population row in each replicate. The arcsin and logistic
 transformations keep their predictions in [0, 1] by themselves. The number of clipped unit predictions of the
-point estimate is returned in \code{n_clipped}, and the bounds in \code{clip}.}
+point estimate is returned in \code{n_clipped}, and the bounds in \code{clip_units}. Named
+\code{clip} until povmap 1.0.8.9034.}
 
 \item{perturb_benchmark}{logical, default \code{FALSE}. If \code{TRUE}, the benchmarked
 bootstrap replicates are perturbed by the sampling error of the benchmark target,

@@ -213,18 +213,44 @@
 #' @param psu optional name of a column of \code{smp_data} with PSU ids, for
 #'   \code{uncertainty = "simulation"}. Rows of one area with the same id are resampled
 #'   together. Without it, every sample row is its own PSU, as for an EA-level model.
-#' @param clip bounds for the back-transformed unit predictions, applied before they are
+#' @param clip clipping of the area estimates to the valid range of the mean of the outcome.
+#'   \code{"auto"} (the default) takes the range from the outcome \eqn{y} of the estimation
+#'   sample: \eqn{[0, 1]} when every \eqn{y} lies in \eqn{[0, 1]} (a 0/1 indicator, a share, a
+#'   headcount or FGT rate, a Gini), \eqn{[0, \infty)} when every \eqn{y} is at least 0 (an
+#'   income, a Theil index), and no clipping otherwise. \code{TRUE} clips to \eqn{[0, 1]},
+#'   \code{FALSE} does not clip, and a vector \code{c(lower, upper)} clips to those bounds
+#'   (\code{-Inf} and \code{Inf} allowed). The population mean of values in a range lies in that
+#'   range, so moving an estimate outside it to the nearest bound never moves it away from the
+#'   true area mean. The bounds are those of the outcome's support, not its sample minimum and
+#'   maximum, which the population can pass. A non-negative outcome that happens to lie in
+#'   \eqn{[0, 1]} (for example an income scaled to that range) is then clipped at 1 too, and
+#'   \code{clip = c(0, Inf)} or \code{clip = FALSE} overrides that. Clipping is applied on the original scale, after the
+#'   back-transformation and after benchmarking (the benchmark acts on the unclipped estimates),
+#'   to \code{Mean}, \code{Mean_bench} and the bounds of the intervals. Each bootstrap replicate
+#'   (and each draw of \code{uncertainty = "simulation"}) is clipped the same way, after its own
+#'   benchmark and any benchmark-target perturbation, so the reported MSE, variance and interval
+#'   describe the clipped estimator. The bootstrap truth is not clipped. The number of areas
+#'   clipped per estimate and bound is returned in \code{clip$areas}, the number of clipped
+#'   replicate values in \code{clip$replicates}, and a message reports any clipping. Clipping
+#'   after benchmarking can move the benchmarked estimates of a benchmark group slightly off
+#'   its target. That gap, the population-weighted mean of the group's benchmarked estimates
+#'   after clipping minus the one before, is returned in \code{clip$bench_gap}. With
+#'   \code{clip = FALSE} the output is that of povmap 1.0.8.9034. Until 1.0.8.9034 this
+#'   argument clipped the unit predictions, which is now \code{clip_units}. For one release,
+#'   passing \code{clip = TRUE} or bounds gives a warning that says so.
+#' @param clip_units bounds for the back-transformed unit predictions, applied before they are
 #'   aggregated to domain means. \code{FALSE} (the default) does not clip. \code{TRUE} clips to
 #'   [0, 1], for a rate or a poverty indicator modelled with \code{transformation = "no"}, and a
 #'   vector \code{c(lower, upper)} clips to those bounds. Without clipping, the booster and the area
-#'   effect can predict a unit rate below 0 or above 1, and a domain mean can then fall outside
-#'   [0, 1]. The same bounds apply to the unit predictions of every bootstrap replicate and to
-#'   the replicate's simulated unit truth, so the estimate and its truth are on the same footing.
-#'   Clipping turns off the leaf-level aggregation of the \code{"leaves_only"} bootstrap
+#'   effect can predict a unit rate below 0 or above 1. The same bounds apply to the unit
+#'   predictions of every bootstrap replicate and to the replicate's simulated unit truth, so the
+#'   estimate and its truth are on the same footing. Clipping the units turns off the leaf-level
+#'   aggregation of the \code{"leaves_only"} bootstrap
 #'   (\code{povmap.leaves_only.leaf_aggregate}), which needs a linear back-transformation, so
 #'   that bootstrap predicts every population row in each replicate. The arcsin and logistic
 #'   transformations keep their predictions in [0, 1] by themselves. The number of clipped unit predictions of the
-#'   point estimate is returned in \code{n_clipped}, and the bounds in \code{clip}.
+#'   point estimate is returned in \code{n_clipped}, and the bounds in \code{clip_units}. Named
+#'   \code{clip} until povmap 1.0.8.9034.
 #' @param perturb_benchmark logical, default \code{FALSE}. If \code{TRUE}, the benchmarked
 #'   bootstrap replicates are perturbed by the sampling error of the benchmark target,
 #'   exactly as in \code{\link{xgb}}: after the bootstrap, a draw from
@@ -674,7 +700,8 @@ megb <- function(fixed,
                  tune             = getOption("megb.tune", TRUE),
                  tune_grid        = NULL,
                  tune_cores       = NULL,
-                 clip             = FALSE,
+                 clip             = "auto",
+                 clip_units       = FALSE,
                  n_bag            = getOption("megb.n_bag", 5L),
                  tune_bags        = getOption("megb.tune_bags", "chosen"),
                  bag_bootstrap    = getOption("megb.bag_bootstrap"),
@@ -770,7 +797,15 @@ megb <- function(fixed,
   if (!is.numeric(em_maxit) || length(em_maxit) != 1L || is.na(em_maxit) || em_maxit < 1 || em_maxit != round(em_maxit))
     stop("em_maxit must be a whole number of at least 1.")
   em_maxit <- as.integer(em_maxit)
-  clip_bounds <- .megb_resolve_clip(clip)
+  clip_bounds <- .megb_resolve_clip(clip_units)
+  area_clip <- .resolve_clip_range(clip, NULL, "clip")   # validates; the "auto" range is set from y below
+  # Until 1.0.8.9034, clip clipped the unit predictions (now clip_units). A script that still passes clip = TRUE or
+  # bounds with that meaning now clips the area estimates instead, so it is told for one release.
+  if (!missing(clip) && (isTRUE(clip) || is.numeric(clip)))
+    warning("megb(): clip now clips the area estimates (default \"auto\"). Until povmap 1.0.8.9034 it clipped ",
+            "the unit predictions, which is now clip_units. If this call meant the unit-level clip, pass ",
+            "clip_units = ", if (isTRUE(clip)) "TRUE" else deparse(clip), " instead. This warning will be removed in the next release.",
+            call. = FALSE)
   if (!is.null(em_tol) && (!is.numeric(em_tol) || length(em_tol) != 1L || is.na(em_tol) || em_tol <= 0))
     stop("em_tol must be a positive number.")
   if (!is.logical(tune) || length(tune) != 1L || is.na(tune))
@@ -1102,6 +1137,25 @@ megb <- function(fixed,
     )
   }
 
+  # ── 6b'. Clipping of the area estimates (clip, default "auto") ──────────────────
+  # On the original scale, after the back-transformation and after the benchmark, which acts on the unclipped
+  # estimates. The range comes from the support of the outcome (see .resolve_clip_range). The replicates of the
+  # bootstrap are clipped the same way after it (section 6e'), and the interval bounds in section 7.
+  area_clip <- .resolve_clip_range(clip, fwk$Y_smp, "clip")
+  clip_info <- NULL
+  if (!is.null(area_clip)) {
+    clip_raw <- list(Mean = ind$Mean)
+    if (!is.null(ind_bench)) clip_raw$Mean_bench <- ind_bench$Mean
+    clip_info <- list(setting = clip, bounds = area_clip, areas = .clip_table(clip_raw, area_clip))
+    ind$Mean <- .clip_values(ind$Mean, area_clip)
+    if (!is.null(ind_bench)) {
+      ind_bench$Mean <- .clip_values(ind_bench$Mean, area_clip)
+      clip_info$bench_gap <- .clip_bench_gap(ind_bench$Domain, clip_raw$Mean_bench, ind_bench$Mean, fwk, benchmark_level)
+    }
+    .clip_message("megb", clip_info$areas, area_clip)
+    rm(clip_raw)
+  }
+
   # ── 6c. Build benchmark_fn closure for the bootstrap ─────────────────────────
   # When bench_target = "fixed" AND benchmark is character (internal), we
   # precompute the target ONCE from the observed survey using the same
@@ -1363,6 +1417,45 @@ megb <- function(fixed,
     bm_perturbation <- mse_estimated$benchmark_perturbation
   }
 
+  # ── 6e'. Clipping of the replicates ──────────────────────────────────────────────
+  # Each replicate (or simulation draw) is clipped as the point estimate is, after its own benchmark and any
+  # target perturbation, so the MSE, variance and interval describe the clipped estimator. The truth is not
+  # clipped. clip$replicates counts the clipped replicate values, and the truth values outside the range.
+  if (!is.null(area_clip) && !is.null(mse_estimated)) {
+    rep_n <- function(m) { n <- .clip_count(m, area_clip); c(values = sum(!is.na(m)), n) }
+    rc <- list()
+    for (nm in c("tau_b_orig", "tau_b_bench", "tau_b_bench_unperturbed")) {
+      if (!is.null(mse_estimated[[nm]])) {
+        rc[[nm]] <- rep_n(mse_estimated[[nm]])
+        mse_estimated[[nm]] <- .clip_values(mse_estimated[[nm]], area_clip)
+      }
+    }
+    for (nm in c("tau_star_orig_unb", "tau_star_orig_bench"))
+      if (!is.null(mse_estimated[[nm]])) rc[[paste0(nm, " (not clipped)")]] <- rep_n(mse_estimated[[nm]])
+    if (!is.null(mse_estimated$simulation)) {
+      for (nm in c("theta", "theta_bench")) {
+        if (!is.null(mse_estimated$simulation[[nm]])) {
+          rc[[paste0("simulation_", nm)]] <- rep_n(mse_estimated$simulation[[nm]])
+          mse_estimated$simulation[[nm]] <- .clip_values(mse_estimated$simulation[[nm]], area_clip)
+        }
+      }
+    }
+    if (length(rc)) {
+      clip_info$replicates <- data.frame(matrix = names(rc), values = vapply(rc, `[[`, 0, "values"),
+                                         below = vapply(rc, `[[`, 0, "below"), above = vapply(rc, `[[`, 0, "above"),
+                                         stringsAsFactors = FALSE)
+      rownames(clip_info$replicates) <- NULL
+    }
+  }
+
+  # Interval bounds are clipped too, once the benchmarked bounds are merged in (section 9b').
+  clip_ci <- function(df) {
+    if (is.null(area_clip) || is.null(df)) return(df)
+    for (cl in intersect(c("Lower", "Upper", "Lower_bench", "Upper_bench"), names(df)))
+      df[[cl]] <- .clip_values(df[[cl]], area_clip)
+    df
+  }
+
   # ── 7. MSE / variance and CI ─────────────────────────────────────────────────
   # mse_type = "mse" (default from 17 Dec 2026): the bootstrap MSE, the mean over the replicates of
   #   (estimate - truth)^2 on the reporting scale. mse_type = "var": the variance of those errors.
@@ -1582,6 +1675,8 @@ megb <- function(fixed,
     ci_df <- merge(ci_df, ci_bench_renamed, by = "Domain", all.x = TRUE)
   }
 
+  ci_df <- clip_ci(ci_df)
+
   # ── 9b'. Out-of-range warning ─────────────────────────────────────────────────
   # Under transformation "no", an outcome that lies in [0, 1] is treated as a proportion. Estimates outside [0, 1]
   # are reported in a warning and left unchanged.
@@ -1673,7 +1768,8 @@ megb <- function(fixed,
   }
   if (identical(transformation, "arcsin") && arcsin_backtransform == "plain") result$arcsin_backtransform <- "plain"
   result$errors <- attr(point_bt, "errors")
-  result$clip    <- clip_bounds
+  result$clip_units <- clip_bounds
+  result$clip <- clip_info
   if (isTRUE(mse)) {
     result$boot_truth <- boot_truth; result$uncertainty <- uncertainty
     result$mse_type <- mse_type; result$ci_type <- ci_type
