@@ -67,6 +67,18 @@ test_that("xgb_cv with configs gives the same result with 1 and 2 workers", {
                r1$domain_results[order(r1$domain_results$Domain), ], ignore_attr = TRUE)
 })
 
+test_that("xgb_cv passes the session's xgb options to its parallel workers", {
+  ## PSOCK workers do not inherit options, so xgb.n_bag set here was ignored by the parallel folds
+  skip_if_not_installed("xgboost")
+  skip_on_cran()
+  withr::local_options(xgb.n_bag = 2L)
+  d <- make_cv_data()
+  r1 <- cv_run(d, configs = cfg_a)
+  r2 <- cv_run(d, configs = cfg_a, cpus = 2)
+  expect_equal(r2$domain_results[order(r2$domain_results$Domain), ],
+               r1$domain_results[order(r1$domain_results$Domain), ], ignore_attr = TRUE)
+})
+
 test_that("xgb_cv rejects scalar hyperparameters together with configs", {
   skip_if_not_installed("xgboost")
   d <- make_cv_data()
