@@ -152,6 +152,24 @@
 #' @param seed an integer to set the seed for the random number generator. For
 #' the usage of random number generation see details. If seed is set to
 #' \code{NULL}, seed is chosen randomly. Defaults to \code{123}.
+#' @param draw_coefficients a logical. If \code{TRUE}, the point estimates and
+#' MSEs come from \code{L} parameter draws. Each draw takes the coefficients from
+#' a normal distribution with their estimated covariance, then draws each area's
+#' value from its posterior given the drawn parameters (areas without a direct
+#' estimate from the model), and back-transforms it under \code{"log"} or
+#' \code{"arcsin"}. The point estimate is the mean over the draws and the MSE the
+#' variance over the draws, so \code{mse_type} and \code{backtransformation} are
+#' not used for them. Available with \code{correlation = "no"}, the methods other
+#' than \code{"me"}, \code{"reblup"} and \code{"reblupbc"}, and the
+#' transformations \code{"no"}, \code{"log"} and \code{"arcsin"}. Defaults to
+#' \code{FALSE}.
+#' @param draw_variance_components a logical. If \code{TRUE}, each draw also
+#' takes the variance of the random effects from its sampling distribution. A new
+#' vector of direct estimates is generated under the fitted model and the variance
+#' is re-estimated with the same method. Defaults to \code{FALSE}.
+#' @param L the number of parameter draws, at least 2. Used only when
+#' \code{draw_coefficients} or \code{draw_variance_components} is \code{TRUE}.
+#' Defaults to 200.
 #' @return An object of class "fh", "emdi" that provides estimators
 #' for regional disaggregated indicators like means and ratios and optionally
 #' corresponding MSE estimates. Several generic functions have methods for the
@@ -294,7 +312,16 @@ fh <- function(fixed, vardir, combined_data, domains = NULL, method = "reml",
                transformation = "no", backtransformation = NULL,
                eff_smpsize = NULL, correlation = "no", corMatrix = NULL,
                Ci = NULL, tol = 0.0001, maxit = 100,
-               MSE = FALSE, mse_type = "analytical", B = c(50, 0), seed = 123) {
+               MSE = FALSE, mse_type = "analytical", B = c(50, 0), seed = 123,
+               draw_coefficients = FALSE, draw_variance_components = FALSE, L = 200) {
+
+  ## Parameter draws (fh_draws.R). With both off nothing changes. With either on, the point estimates and MSEs
+  ## come from the draws, so the analytic or bootstrap MSE is not computed.
+  draws_on <- fh_draw_options(draw_coefficients = draw_coefficients,
+                              draw_variance_components = draw_variance_components, L = L,
+                              method = method, correlation = correlation, transformation = transformation)
+  MSE_draws <- FALSE
+  if (draws_on) { MSE_draws <- MSE; MSE <- FALSE }
 
   # Agrument checking ----------------------------------------------------------
   fh_combinations(
@@ -756,6 +783,26 @@ fh <- function(fixed, vardir, combined_data, domains = NULL, method = "reml",
     )
   }
 
+
+  if (draws_on) {
+    dr <- fh_parameter_draws(framework = framework, combined_data = framework$combined_data, sigmau2 = sigmau2,
+                             eblup = eblup, method = method, interval = interval, transformation = transformation,
+                             draw_coefficients = draw_coefficients,
+                             draw_variance_components = draw_variance_components, L = L)
+    out$ind$FH <- dr$est
+    if (isTRUE(MSE_draws)) {
+      mse_data <- data.frame(Domain = framework$combined_data[[framework$domains]])
+      mse_data$Direct <- NA
+      mse_data$Direct[framework$obs_dom == TRUE] <-
+        if (is.null(framework$vardir_orig)) framework$vardir else framework$vardir_orig
+      mse_data$FH <- dr$mse
+      mse_data$Out <- as.numeric(framework$obs_dom == FALSE)
+      out$MSE <- mse_data
+      out$method$MSE_method <- "parameter draws"
+    }
+    out$model$draws <- list(L = L, draw_coefficients = draw_coefficients,
+                            draw_variance_components = draw_variance_components, sigmau2 = dr$sigmau2)
+  }
 
   class(out) <- c("fh", "povmap")
 

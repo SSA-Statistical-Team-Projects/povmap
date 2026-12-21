@@ -1,6 +1,9 @@
 # povmap 1.0.8.9039 (development): ebp() checks sample domains after na.rm
 
 * With `na.rm = TRUE`, `ebp()` checked that every sample domain is in the population before rows with missing values were dropped. A sample row that `na.rm` drops anyway, in a domain outside the population, therefore stopped the call. The check now runs on the rows the model uses, after the missing values are dropped. It also catches a sample domain whose population rows all have missing covariates, which used to fail later with a less clear error. With `na.rm = FALSE` nothing changes.
+# povmap 1.0.8.9038 (development): Fay-Herriot parameter draws
+
+* New `fh()` arguments `draw_coefficients`, `draw_variance_components` and `L`, for reporting Fay-Herriot estimates with parameter uncertainty treated as in `ebp(uncertainty = "simulation")`. Each of `L` draws takes beta from N(beta hat, (X'V^-1 X)^-1), and with `draw_variance_components = TRUE` also sigma_u2 from its sampling distribution (direct estimates regenerated under the fitted model and sigma_u2 re-estimated by the same method). Each area's value is then drawn from its posterior (areas without a direct estimate from the model) and back-transformed draw by draw under log or arcsin. The point estimate is the mean over the draws and the MSE the variance over the draws. With both off, `fh()` is unchanged. Without a transformation, the draws' MSE is close to the analytic g1 + g2 + 2 g3 (median ratio about 0.97 in sampled areas on eusilcA), since the draws measure g1 + g2.
 
 # povmap 1.0.8.9037 (development): ebp's empirical household errors are centered under the probabilities they are drawn with
 

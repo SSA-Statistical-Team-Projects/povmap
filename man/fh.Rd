@@ -24,7 +24,10 @@ fh(
   MSE = FALSE,
   mse_type = "analytical",
   B = c(50, 0),
-  seed = 123
+  seed = 123,
+  draw_coefficients = FALSE,
+  draw_variance_components = FALSE,
+  L = 200
 )
 }
 \arguments{
@@ -182,6 +185,27 @@ larger than 200 are recommended.}
 \item{seed}{an integer to set the seed for the random number generator. For
 the usage of random number generation see details. If seed is set to
 \code{NULL}, seed is chosen randomly. Defaults to \code{123}.}
+
+\item{draw_coefficients}{a logical. If \code{TRUE}, the point estimates and
+MSEs come from \code{L} parameter draws. Each draw takes the coefficients from
+a normal distribution with their estimated covariance, then draws each area's
+value from its posterior given the drawn parameters (areas without a direct
+estimate from the model), and back-transforms it under \code{"log"} or
+\code{"arcsin"}. The point estimate is the mean over the draws and the MSE the
+variance over the draws, so \code{mse_type} and \code{backtransformation} are
+not used for them. Available with \code{correlation = "no"}, the methods other
+than \code{"me"}, \code{"reblup"} and \code{"reblupbc"}, and the
+transformations \code{"no"}, \code{"log"} and \code{"arcsin"}. Defaults to
+\code{FALSE}.}
+
+\item{draw_variance_components}{a logical. If \code{TRUE}, each draw also
+takes the variance of the random effects from its sampling distribution. A new
+vector of direct estimates is generated under the fitted model and the variance
+is re-estimated with the same method. Defaults to \code{FALSE}.}
+
+\item{L}{the number of parameter draws, at least 2. Used only when
+\code{draw_coefficients} or \code{draw_variance_components} is \code{TRUE}.
+Defaults to 200.}
 }
 \value{
 An object of class "fh", "emdi" that provides estimators
