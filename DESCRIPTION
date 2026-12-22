@@ -1,6 +1,6 @@
 Package: povmap
 Title: Extension to the 'emdi' Package
-Version: 1.0.8.9040
+Version: 1.0.8.9041
 Authors@R: c(person("Ifeanyi", "Edochie", role="aut", email = "iedochie@worldbank.org"),
   person("David", "Newhouse", role=c("aut", "cre"), email = "dnewhouse@worldbank.org"), 
   person("Nora", "Würz", role="aut", email = "nora.wuerz@uni-bamberg.de"), 
@@ -22,6 +22,7 @@ Encoding: UTF-8
 Copyright: inst/COPYRIGHTS
 RoxygenNote: 7.3.3
 Imports:
+    Rcpp,
     nlme,
     moments,
     ggplot2,
@@ -63,6 +64,8 @@ Imports:
     doSNOW,
     foreach,
     rlang
+LinkingTo:
+    Rcpp
 Suggests:
     fastmegb (>= 0.1.0),
     testthat,
