@@ -26,9 +26,35 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// group_sums_cpp
+NumericMatrix group_sums_cpp(NumericMatrix X, IntegerVector g, int n_groups);
+RcppExport SEXP _povmap_group_sums_cpp(SEXP XSEXP, SEXP gSEXP, SEXP n_groupsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< NumericMatrix >::type X(XSEXP);
+    Rcpp::traits::input_parameter< IntegerVector >::type g(gSEXP);
+    Rcpp::traits::input_parameter< int >::type n_groups(n_groupsSEXP);
+    rcpp_result_gen = Rcpp::wrap(group_sums_cpp(X, g, n_groups));
+    return rcpp_result_gen;
+END_RCPP
+}
+// omp_default_threads_cpp
+int omp_default_threads_cpp(int n);
+RcppExport SEXP _povmap_omp_default_threads_cpp(SEXP nSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type n(nSEXP);
+    rcpp_result_gen = Rcpp::wrap(omp_default_threads_cpp(n));
+    return rcpp_result_gen;
+END_RCPP
+}
 
 static const R_CallMethodDef CallEntries[] = {
     {"_povmap_ebp_indicators_cpp", (DL_FUNC) &_povmap_ebp_indicators_cpp, 6},
+    {"_povmap_group_sums_cpp", (DL_FUNC) &_povmap_group_sums_cpp, 3},
+    {"_povmap_omp_default_threads_cpp", (DL_FUNC) &_povmap_omp_default_threads_cpp, 1},
     {NULL, NULL, 0}
 };
 

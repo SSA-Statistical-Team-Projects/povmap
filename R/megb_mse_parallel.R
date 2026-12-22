@@ -109,8 +109,10 @@
   list(povmap_version = as.character(d$Version), remote_sha = if (is.null(sha)) NA_character_ else as.character(sha),
        povmap_lib = normalizePath(dirname(find.package("povmap")), winslash = "/", mustWork = FALSE),
        xgboost_version = as.character(utils::packageVersion("xgboost")),
-       fastmegb_lib = normalizePath(getNamespaceInfo(loadNamespace("fastmegb"), "path"), winslash = "/", mustWork = FALSE),
-       fastmegb_version = as.character(getNamespaceVersion(loadNamespace("fastmegb"))),
+       ## fastmegb is suggested only: xgb()'s workers run without it
+       fastmegb_lib = tryCatch(normalizePath(getNamespaceInfo(loadNamespace("fastmegb"), "path"), winslash = "/", mustWork = FALSE),
+                               error = function(e) NA_character_),
+       fastmegb_version = tryCatch(as.character(getNamespaceVersion(loadNamespace("fastmegb"))), error = function(e) NA_character_),
        lightgbm_version = tryCatch(as.character(utils::packageVersion("lightgbm")), error = function(e) NA_character_))
 }
 
@@ -122,7 +124,7 @@
   if (!identical(got, expect)) {
     fmt <- function(z) sprintf("povmap %s (RemoteSha %s) from %s, fastmegb %s from %s, xgboost %s, lightgbm %s", z$povmap_version,
                                z$remote_sha, z$povmap_lib, z$fastmegb_version, z$fastmegb_lib, z$xgboost_version, z$lightgbm_version)
-    stop("leaves_only bootstrap: a worker loaded a different build than the main process.
+    stop("parallel workers (bootstrap or simulation): a worker loaded a different build than the main process.
   main  : ", fmt(expect), "
   worker: ", fmt(got),
          "

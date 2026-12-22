@@ -54,7 +54,7 @@
   p$tree_method <- NULL
   p <- utils::modifyList(p, list(process_type = "update", updater = "refresh", refresh_leaf = TRUE,
                                  verbosity = 0, nthread = 1))
-  xgboost::xgb.train(params = p, data = xgboost::xgb.DMatrix(X, label = y, weight = w), nrounds = nrounds,
+  xgboost::xgb.train(params = p, data = xgboost::xgb.DMatrix(X, label = y, weight = w, nthread = 1), nrounds = nrounds,
                      xgb_model = bst, verbose = 0)
 }
 
@@ -193,15 +193,35 @@
   list(theta = theta, sigma_u2 = su2, sigma_e2 = se2, sigma_a2 = sa2, mu = mu)
 }
 
-# All replications, one seed each.
-.xgb_sim_draws <- function(S, R, seed) {
+# All replications, one seed each, sequentially or on `cores` PSOCK workers. Each replication sets its own
+# seed and the refreshes draw no random numbers, so the draws are the same either way, for any number of workers.
+.xgb_sim_draws <- function(S, R, seed, cores = 1) {
   seeds <- .megb_replicate_seeds(seed, R)
-  out <- vector("list", R)
-  for (i in seq_len(R)) out[[i]] <- .megb_with_seed(seeds[i], .xgb_sim_rep(S))
+  cores <- if (is.null(cores) || !is.numeric(cores) || is.na(cores[1])) 1L else min(as.integer(cores[1]), R)
+  if (cores > 1L) {
+    ## the workers start with one OpenMP thread each (see the serial branch)
+    old_omp <- Sys.getenv("OMP_NUM_THREADS", NA)
+    Sys.setenv(OMP_NUM_THREADS = "1")
+    cl <- tryCatch(.megb_make_cluster(cores), finally = if (is.na(old_omp)) Sys.unsetenv("OMP_NUM_THREADS") else
+      Sys.setenv(OMP_NUM_THREADS = old_omp))
+    on.exit(parallel::stopCluster(cl), add = TRUE)
+    parallel::clusterCall(cl, .megb_par_init, serialize(S, NULL), .megb_pkg_id())
+    message("xgb() simulation intervals: ", R, " replications on ", cores, " workers")
+    out <- parallel::parLapplyLB(cl, seq_len(R), .xgb_sim_par_run, seeds = seeds, chunk.size = 2L)
+  } else {
+    ## xgboost copies each booster before its refresh with the process's default OpenMP thread count, all cores,
+    ## although the refresh itself runs on one thread, and the waiting threads keep spinning. One thread for the
+    ## replications made them about 1.4 times faster on 4 cores. Results do not depend on it.
+    old_omp <- omp_default_threads_cpp(1L)
+    on.exit(omp_default_threads_cpp(old_omp), add = TRUE)
+    out <- vector("list", R)
+    for (i in seq_len(R)) out[[i]] <- .megb_with_seed(seeds[i], .xgb_sim_rep(S))
+  }
   list(theta = do.call(cbind, lapply(out, `[[`, "theta")),
        sigma_u2 = vapply(out, `[[`, 0, "sigma_u2"), sigma_e2 = vapply(out, `[[`, 0, "sigma_e2"),
        sigma_a2 = vapply(out, `[[`, 0, "sigma_a2"), mu = vapply(out, `[[`, 0, "mu"))
 }
+.xgb_sim_par_run <- function(i, seeds) .megb_with_seed(seeds[i], .xgb_sim_rep(get("S", envir = .megb_par_env)))
 
 # Diagnostic detail, returned in sim_diag$detail with sim_detail = TRUE. On the model scale. cells holds each census
 # cell's domain, id, population weight and the base of the draws (the out-of-domain fold booster for sampled domains

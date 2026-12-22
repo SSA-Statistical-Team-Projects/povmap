@@ -162,3 +162,20 @@ test_that("with n_bag > 1 the draws refresh the first booster only, so they move
   expect_equal(e3$replicates$estimate - e3$ind$Mean, e1$replicates$estimate - e1$ind$Mean, tolerance = 1e-10)
   expect_equal(e3$var$Mean, e1$var$Mean, tolerance = 1e-10)
 })
+
+test_that("simulation draws are the same on cpus workers, and the EA likelihood's compiled sums equal tapply()", {
+  skip_if_not_installed("xgboost")
+  ## group sums: tapply(x, f, sum) to the last bit
+  set.seed(9); f <- factor(sample(c("b", "a", "c", "d"), 500, TRUE)); X <- cbind(rnorm(500), rexp(500), rnorm(500)^2 * 1e6)
+  G <- povmap:::group_sums_cpp(X, as.integer(f), nlevels(f))
+  for (j in 1:3) expect_identical(G[, j], as.numeric(tapply(X[, j], f, sum)))
+  ## the draws on two workers
+  skip_on_cran()
+  skip_on_os("windows")
+  skip_if(exists(".__DEVTOOLS__", envir = asNamespace("povmap"), inherits = FALSE), "povmap is loaded from source")
+  d <- make_pool_data()
+  a <- sim_fit(d, bootstrap_method = "simulation", ea_noise_var = "vy", keep_replicates = TRUE, B = 6)
+  b <- sim_fit(d, bootstrap_method = "simulation", ea_noise_var = "vy", keep_replicates = TRUE, B = 6, cpus = 2)
+  expect_identical(b$replicates$estimate, a$replicates$estimate)
+  expect_identical(b$CI, a$CI); expect_identical(b$var, a$var)
+})

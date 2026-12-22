@@ -26,9 +26,11 @@
 # Profile log-likelihood (ML) of the random-intercept model above, for given variances.
 .megb_ea_loglik <- function(sigma_u2, sigma_a2, r, s2, w, f) {
   v  <- (sigma_a2 + s2) / w
-  A  <- as.numeric(tapply(1 / v, f, sum))
-  Bv <- as.numeric(tapply(r / v, f, sum))
-  Q  <- as.numeric(tapply(r^2 / v, f, sum))
+  ## the three tapply(., f, sum) of earlier versions in one compiled pass, the same sums to the last bit
+  G  <- group_sums_cpp(cbind(1 / v, r / v, r^2 / v), as.integer(f), nlevels(f))
+  A  <- G[, 1]
+  Bv <- G[, 2]
+  Q  <- G[, 3]
   cc <- sigma_u2 / (1 + sigma_u2 * A)
   q11 <- sum(A - cc * A^2)
   qr1 <- sum(Bv - cc * A * Bv)

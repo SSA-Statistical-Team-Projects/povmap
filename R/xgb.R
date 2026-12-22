@@ -221,7 +221,7 @@ ht_var_weighted_mean <- function(y, w, g) {
 #' Defaults to FALSE. This switch governs the bootstrap only. The point estimate
 #' always draws from centred pools, and with \code{transformation = "no"} it draws
 #' nothing and returns the deterministic aggregate of the fitted predictions.
-#' @param cpus Number of cores to parallelize across. Defaults to 1 (no parallelization)
+#' @param cpus Number of cores to parallelize across. Defaults to 1 (no parallelization). With bootstrap_method = "simulation" the replications run on cpus workers and give the same draws as on one core. Starting the workers takes some seconds, so this pays off for large B or large data.
 #' @param smearing one of \code{"naive"} (default) or \code{"corrected"}. \code{"naive"}
 #' uses the residuals as they are drawn. \code{"corrected"} scales the drawn residuals
 #' so that the sampling part of their variance is removed before back-transformation.
@@ -1822,7 +1822,7 @@ xgb <- function(fixed,
                      dom_s, sub_domains_direct[[sub_domains]], X_pop_xgb, sp[[fwk$domains]], sp[[fwk$sub_domains]],
                      as.numeric(sp[[fwk$pop_weights]]), as.numeric(sp$hat_t), transformation, sim_folds, s2,
                      if (is.null(psu)) NULL else fwk$smp_data[[psu]], domains_pred$domains, condition = sim_condition))
-    sim <- .xgb_sim_draws(S, B, seed)
+    sim <- .xgb_sim_draws(S, B, seed, cores = cpus)
     if (!is.null(area_clip)) {
       clip_rep$simulation <- c(values = sum(!is.na(sim$theta)), .clip_count(sim$theta, area_clip))
       sim$theta <- .clip_values(sim$theta, area_clip)
