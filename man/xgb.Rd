@@ -671,7 +671,7 @@ Defaults to FALSE. This switch governs the bootstrap only. The point estimate
 always draws from centred pools, and with \code{transformation = "no"} it draws
 nothing and returns the deterministic aggregate of the fitted predictions.}
 
-\item{cpus}{Number of cores to parallelize across. Defaults to 1 (no parallelization)}
+\item{cpus}{Number of cores to parallelize across. Defaults to 1 (no parallelization). With bootstrap_method = "simulation" the replications run on cpus workers and give the same draws as on one core. Starting the workers takes some seconds, so this pays off for large B or large data.}
 
 \item{smearing}{one of \code{"naive"} (default) or \code{"corrected"}. \code{"naive"}
 uses the residuals as they are drawn. \code{"corrected"} scales the drawn residuals
