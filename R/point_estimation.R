@@ -935,6 +935,8 @@ monte_carlo <- function(mixed_model,
   
   opts_on <- ebp_opts_active(framework)
   gen_model0 <- gen_model
+  ## The standard indicators in compiled code, the same numbers (R/ebp_indicators_compiled.R).
+  mc_kern <- if (mc_cache) .mc_compiled_setup(framework, mc_f, mc_pw, mc_pw_split) else NULL
 
   for (l in seq_len(L)) {
   
@@ -1022,6 +1024,8 @@ monte_carlo <- function(mixed_model,
     }
 
     # Calculation of indicators for each Monte Carlo population
+    ind_l <- if (!is.null(mc_kern)) .mc_compiled_ind(population_vector, mc_kern) else NULL
+    if (!is.null(ind_l)) ests_mcmc[, l, ] <- ind_l else
     ests_mcmc[, l, ] <-
       matrix(
         nrow = N_dom_pop_tmp,

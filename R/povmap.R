@@ -44,4 +44,6 @@
 #' Data Analysis, Vol. 121, 20-40.
 #' _PACKAGE
 #' @name povmap
+#' @useDynLib povmap, .registration = TRUE
+#' @importFrom Rcpp sourceCpp
 NULL

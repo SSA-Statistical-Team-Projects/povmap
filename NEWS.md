@@ -1,3 +1,8 @@
+# povmap 1.0.8.9041 (development): ebp's indicators in compiled code, same results
+
+* **Speed, same results.** `ebp()` spent about 95% of its time computing the indicators of every domain for each Monte Carlo population, in the point estimate and in every bootstrap replicate. The R functions sort each domain about four times per population. The standard indicators (`Mean`, `Head_Count`, `Poverty_Gap`, `Poverty_Severity`, `Gini`, `Quintile_Share`, `Minimum`, `Maximum` and the quantiles) are now computed in compiled code in one pass, sorting each domain once. Sums are taken in the same order and precision as R's `sum()`, `cumsum()` and `mean()`, so every estimate and MSE is the same to the last bit. On eusilcA (L = 50, B = 50, log transformation) `ebp()` took 17 s instead of 162 s, and on a census four times as large 63 s instead of 370 s. Calls with `custom_indicator`, a population with missing values, or `data.table = TRUE` use the R functions as before. `options(povmap.mc_compiled = FALSE)` restores the R functions everywhere.
+* povmap now contains compiled code (C++ through Rcpp). Installing it from source, for example from GitHub, needs a compiler (Rtools on Windows), as fastmegb already does.
+
 # povmap 1.0.8.9040 (development): clip also covers CI_bench, the crossfit table and recomputed intervals
 
 * **Fix.** With `clip` (default `"auto"`, 1.0.8.9036), `megb()` clipped the benchmarked bounds in `CI` (`Lower_bench`, `Upper_bench`) but returned `CI_bench` unclipped. `CI_bench` now holds the same clipped bounds. Nigeria found this. Its delivered bounds were right, because its release step clips them.
