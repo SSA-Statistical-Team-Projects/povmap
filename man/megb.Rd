@@ -17,6 +17,7 @@ megb(
   ci_type = NULL,
   bootstrap_refit = c("leaves_only", "full", "lmm_only"),
   bench_target = c("truth", "fixed"),
+  bench_target_dist = c("beta", "normal"),
   B = 100,
   bootstrap_cores = 0,
   conf_level = 0.95,
@@ -42,6 +43,7 @@ megb(
   perturb_benchmark = FALSE,
   benchmark_target_se = NULL,
   allow_zero_benchmark_se = FALSE,
+  bench_boundary = c("estimated", "model", "agresti_coull"),
   arcsin_backtransform = c("exact", "plain"),
   errors = c("empirical", "normal"),
   boot_area_var = c("centred", "centred_mm"),
@@ -160,7 +162,9 @@ area's mean residual entered every replicate on top of the drawn area effect. It
 bootstrap area effects are drawn from the rescaled EBLUPs. \code{"centred"}: the residual pool of each area is centred within
 the area (weighted mean when \code{weightedBS = TRUE}) and scaled by \eqn{\sqrt{n_i/(n_i-1)}}; areas
 with a single sampled unit and unsampled areas draw from the pooled residuals of the areas with at
-least two units. \code{"centred_mm"}: \code{"centred"} plus bootstrap area effects drawn, with
+least two units. An area with two or more sampled units therefore draws only from its own residuals, so its
+sampling error keeps its own size, and an area whose sampled units all have the same residual gets
+none. \code{"centred_mm"}: \code{"centred"} plus bootstrap area effects drawn, with
 replacement, from the sampled areas' centred deviations \eqn{d_i} (weighted mean of the response minus
 its cross-fitted prediction) rescaled to the standard deviation \eqn{\hat\sigma_b(MM)} with
 \eqn{\hat\sigma_b^2(MM) = \max(0, var_w(d_i) - mean_w(\hat\sigma_e^2/n_i))}; zero gives no area
@@ -306,6 +310,26 @@ benchmarked intervals too narrow. It was removed.
     Works with every \code{bootstrap_refit}. The result then holds
     \code{bench_target = "truth"} and \code{benchmark_target_draws}.}
 }}
+
+\item{bench_target_dist}{the distribution of the target error under \code{bench_target = "truth"},
+\code{"beta"} (default since 23 Dec 2026) or \code{"normal"}. With \code{"normal"} a replicate's target can fall at or
+below 0, or at or above 1. Under \code{benchmark_type = "logit_raking"} such a target is replaced by
+\eqn{(n p + 2) / (n + 4)}, where p is the target moved to 0 or 1 and n the effective number of sample
+rows of the benchmark group. That can be far from the target, for example when the outcome is a poverty
+gap with a small mean. \code{"beta"} draws the target from a beta distribution whose mean is the simulated
+truth of the group and whose standard deviation is \eqn{SE_g}, so every target lies strictly
+between 0 and 1 and the replacement never applies in the bootstrap. It assumes only that the outcome lies in
+[0, 1], not that it is binary. Where it does not apply, because the outcome or a benchmark target has values
+outside [0, 1] or the bootstrap draws no targets, the default falls back to \code{"normal"}, and an explicit
+\code{"beta"} stops. It uses the same random numbers as
+\code{"normal"}, and away from the bounds the two give nearly the same targets. Where \eqn{SE_g} exceeds
+about the distance from the truth to the nearer bound, the standard deviation is reduced to about that
+distance. A simulated truth outside (0, 1) is first moved to 1e-6 or 1 - 1e-6. The point estimate does
+not depend on this argument. With \code{"beta"} the result also holds \code{bench_target_dist},
+\code{benchmark_target_draws} holds the errors used (target minus truth), and \code{bench_target_check} is a
+table with, per benchmark group, the mean truth and target, the root mean square of the error, the share of
+replicates whose normal target is at or outside a bound, the share with a reduced standard deviation
+(\code{se_reduced}) and the share with a truth outside (0, 1) (\code{truth_outside}).}
 
 \item{B}{number of parametric bootstrap iterations for MSE estimation.
 Defaults to \code{100}.}
@@ -642,6 +666,25 @@ is not benchmarked in the point estimate or in the bootstrap, and needs no stand
 
 \item{allow_zero_benchmark_se}{logical, default \code{FALSE}. Allows a zero standard
 error for some benchmark group (a warning is given; the perturbation or the target error adds nothing there).}
+
+\item{bench_boundary}{what \code{benchmark_type = "logit_raking"} does with a benchmark target of exactly 0 or 1 (within
+1e-7), which it cannot reach. \code{"agresti_coull"} (the default until 1.0.8.9044) rakes to \eqn{(n p + 2) / (n + 4)}, with p
+the target and n the effective number of sample rows of the group (Kish, divided by the pooled design effect when
+one is supplied). This pools the target with one half, which is far from the truth for a rare or nearly universal
+outcome and for a poverty gap. \code{"model"} pools it with the group's own model-based estimate m
+instead, \eqn{(n p + 4 m) / (n + 4)}, where m is the population-weighted mean of the estimates before
+benchmarking. The result lies between the target and the model, whatever the type of outcome in [0, 1]. Both
+act on the point estimate and on every bootstrap replicate whose target is on the boundary. Other targets are not
+affected. \code{"estimated"} (default since 23 Dec 2026) is the rule of \code{"model"} with an estimated weight k instead of 4,
+\eqn{(n p + k m) / (n + k)}. The weight is \eqn{k = \phi / \rho}. \eqn{\phi} is the variance of a sample row's
+outcome within the groups as a share of \eqn{p (1 - p)}, at most 1. \eqn{\rho} measures how far the model misses
+the groups' targets beyond their sampling error, as a share of \eqn{m (1 - m)}. It is pooled over all groups and
+pulled to 0.05 with the weight of 10 groups, because few groups say little about it. The better the model fits the
+groups' targets, the more weight it gets. \code{options(povmap.bench_boundary_ac = FALSE)}, which rakes to
+exactly 0 or 1, acts only with \code{"agresti_coull"}. The result with \code{"model"} or \code{"estimated"} also holds
+\code{bench_boundary} and, when some target is exactly 0 or 1, the table \code{bench_boundary_targets} with the
+target, n, m, the weight of the model and the target used per group. With \code{"estimated"} the table also has
+\eqn{\phi} and \eqn{\rho}, and \code{rho_raw}, the value of \eqn{\rho} before it is pulled to 0.05.}
 
 \item{arcsin_backtransform}{one of \code{"exact"} (default) or \code{"plain"}; used only with
 \code{transformation = "arcsin"}. \code{"exact"} back-transforms each census cell with the exact

@@ -81,12 +81,12 @@ fit_slope <- function(d, se = c(R1 = 0.02, R2 = 0.015, R3 = 0.01)) {
     fixed = y ~ x1 + x2 + r2 + r3, smp_data = d$smp, smp_weights = "wt", pop_data = d$pop, pop_weights = "npop", domains = "dom", sub_domains = "sub",
     transformation = "arcsin", area_pool = "in_sample", weightedBS = TRUE, bootstrap = TRUE, B = 150, L = 5, cpus = 1, seed = 3, nrounds = 20, eta = 0.3, max_depth = 2,
     colsample_bylevel = 1, colsample_bynode = 1, subsample = 1, benchmark = "Mean", benchmark_level = "reg", benchmark_type = "logit_raking",
-    perturb_benchmark = TRUE, benchmark_target_se = se, keep_replicates = TRUE)))
+    perturb_benchmark = TRUE, benchmark_target_se = se, keep_replicates = TRUE, bench_boundary = "agresti_coull")))
 }
 
 test_that("through xgb(): realised slopes, and sensible widths for a group pinned at zero", {
-  # The Agresti-Coull boundary step in benchmark_xgb() (diag4, on by default) deliberately moves near-zero targets to (n p + 2) / (n + 4),
-  # which is exactly what this test pins at zero (group R2). Turn the step off here; withr restores the old option when the test ends.
+  # Both rules for targets on the boundary (bench_boundary) deliberately move them inside (0, 1), and this test pins group R2 at zero.
+  # fit_slope() asks for "agresti_coull", the one that the option below turns off; withr restores the old option when the test ends.
   withr::local_options(povmap.bench_boundary_ac = FALSE)
   d <- make_slope_data()
   ## R2's SE is set well above its mean benchmarked rate, so the clamp binds. Logit raking cannot reach a target of
