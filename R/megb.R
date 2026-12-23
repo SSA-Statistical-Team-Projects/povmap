@@ -84,6 +84,23 @@
 #'       Works with every \code{bootstrap_refit}. The result then holds
 #'       \code{bench_target = "truth"} and \code{benchmark_target_draws}.}
 #'   }
+#' @param bench_target_dist the distribution of the target error under \code{bench_target = "truth"},
+#'   \code{"normal"} (default) or \code{"beta"}. With \code{"normal"} a replicate's target can fall at or
+#'   below 0, or at or above 1. Under \code{benchmark_type = "logit_raking"} such a target is replaced by
+#'   \eqn{(n p + 2) / (n + 4)}, where p is the target moved to 0 or 1 and n the effective number of sample
+#'   rows of the benchmark group. That can be far from the target, for example when the outcome is a poverty
+#'   gap with a small mean. \code{"beta"} draws the target from a beta distribution whose mean is the simulated
+#'   truth of the group and whose standard deviation is \eqn{SE_g}, so every target lies strictly
+#'   between 0 and 1 and the replacement never applies in the bootstrap. It assumes only that the outcome lies in
+#'   [0, 1], not that it is binary, and stops otherwise. It uses the same random numbers as
+#'   \code{"normal"}, and away from the bounds the two give nearly the same targets. Where \eqn{SE_g} exceeds
+#'   about the distance from the truth to the nearer bound, the standard deviation is reduced to about that
+#'   distance. A simulated truth outside (0, 1) is first moved to 1e-6 or 1 - 1e-6. The point estimate does
+#'   not depend on this argument. With \code{"beta"} the result also holds \code{bench_target_dist},
+#'   \code{benchmark_target_draws} holds the errors used (target minus truth), and \code{bench_target_check} is a
+#'   table with, per benchmark group, the mean truth and target, the root mean square of the error, the share of
+#'   replicates whose normal target is at or outside a bound, the share with a reduced standard deviation
+#'   (\code{se_reduced}) and the share with a truth outside (0, 1) (\code{truth_outside}).
 #' @param em_maxit the maximum number of EM iterations of the point fit (and of each
 #'   replicate fit of \code{bootstrap_refit = "full"}). Default 100 (25 until 11 Dec 2026). In a
 #'   census-based simulation for Mexico with enumeration areas as units, a cap of 25 ended 11 to 21 of
@@ -324,7 +341,9 @@
 #'   (mean over the area's sampled units, the weighted mean when \code{weightedBS = TRUE}) and scaled by
 #'   \eqn{\sqrt{n_i / (n_i - 1)}}; an area with a single sampled unit, and the unsampled areas, draw
 #'   from the pooled centred, scaled residuals of the areas with at least two units (single-unit areas
-#'   excluded). \code{"centred_mm"}: \code{"centred"} plus bootstrap area effects drawn, with
+#'   excluded). An area with two or more sampled units therefore draws only from its own residuals, so its
+#'   sampling error keeps its own size, and an area whose sampled units all have the same residual gets none.
+#'   \code{"centred_mm"}: \code{"centred"} plus bootstrap area effects drawn, with
 #'   replacement, from the area deviations \eqn{d_i} (the weighted mean of the response minus its
 #'   cross-fitted prediction in each sampled area, centred with the area weights) rescaled to the
 #'   standard deviation \eqn{\hat\sigma_b(MM)}, where \eqn{\hat\sigma_b^2(MM) = \max(0, var_w(d_i) -
@@ -661,6 +680,7 @@ megb <- function(fixed,
                  ci_type          = NULL,
                  bootstrap_refit  = c("leaves_only", "full", "lmm_only"),
                  bench_target     = c("truth", "fixed"),
+                 bench_target_dist = c("normal", "beta"),
                  B                = 100,
                  bootstrap_cores  = 0,
                  conf_level       = 0.95,
@@ -738,6 +758,8 @@ megb <- function(fixed,
       stop("bench_target = \"truth\" needs a benchmark, a benchmark_level and mse = TRUE.")
     bench_target <- "fixed"
   }
+  dist_explicit     <- !missing(bench_target_dist)
+  bench_target_dist <- match.arg(bench_target_dist)
   arcsin_backtransform <- match.arg(arcsin_backtransform)
   errors          <- match.arg(errors)
   boot_area_var   <- match.arg(boot_area_var)
@@ -773,6 +795,9 @@ megb <- function(fixed,
   } else if (!is.null(psu)) {
     stop("psu is used by uncertainty = \"simulation\" only.")
   }
+  # Checked here for the settings, and again for the values of the outcome and the targets once the framework is built.
+  bench_target_dist <- .megb_resolve_target_dist(bench_target_dist, dist_explicit,
+    drawn = bench_target == "truth" && uncertainty == "bootstrap")
   # ci_type: the interval. "basic" is the basic bootstrap interval from the centred error quantiles, the default
   # with mse_type = "var". "normal" is the estimate plus or minus z times the root of the reported value, the
   # default with mse_type = "mse". "percentile" (default with the simulation) is the draws' percentile interval.
@@ -918,6 +943,9 @@ megb <- function(fixed,
   }
   # Lean env: only package functions needed, no local-scope capture
   environment(add_benchmark_megb) <- getNamespace("povmap")
+
+  bench_target_dist <- .megb_resolve_target_dist(bench_target_dist, dist_explicit, drawn = TRUE, y = fwk$Y_smp,
+    targets = if (is.data.frame(benchmark)) as.numeric(benchmark[["Mean"]]) else if (is.numeric(benchmark)) as.numeric(benchmark))
 
   # ── 2. Transformation functions ───────────────────────────────────────────────
   if (transformation == "arcsin") {
@@ -1310,11 +1338,13 @@ megb <- function(fixed,
     # unbenchmarked in the replicates as in the point estimate, and they need no standard error.
     bm_groups <- unique(dom_group[!is.na(dom_group)])
     bm_groups <- bm_groups[bm_groups %in% bm_target_groups]
-    bm_draws  <- .megb_bench_draws(benchmark_target_se, bm_groups, B, seed,
-                                   allow_zero_benchmark_se, "bench_target = \"truth\"")$draws
+    bm_err    <- .megb_bench_draws(benchmark_target_se, bm_groups, B, seed,
+                                   allow_zero_benchmark_se, "bench_target = \"truth\"")
+    bm_draws  <- bm_err$draws
     bm_bounds <- .megb_bench_bounds(transformation)
     bench_star <- list(dom_group = dom_group, dom_w = stats::setNames(as.numeric(dom_w), names(dom_w)),
-                       draws = bm_draws, lo = bm_bounds[["lo"]], hi = bm_bounds[["hi"]])
+                       draws = bm_draws, lo = bm_bounds[["lo"]], hi = bm_bounds[["hi"]],
+                       dist = bench_target_dist, se = bm_err$se)
   }
 
   mse_estimated <- NULL
@@ -1778,6 +1808,16 @@ megb <- function(fixed,
   if (!is.null(bench_star)) {
     result$bench_target <- "truth"
     result$benchmark_target_draws <- bench_star$draws   # B x G draws of the target error (N(0, SE_g^2)), by benchmark group
+    if (bench_star$dist == "beta") {
+      # The targets again, from the same truths and draws: the errors actually used replace the normal draws.
+      ts <- function(draws, ...) .megb_target_star(mse_estimated$tau_star_orig, mse_estimated$domains, bench_star$dom_group,
+                                                   bench_star$dom_w, draws, ...)
+      tgt   <- ts(bench_star$draws, dist = "beta", se = bench_star$se)
+      truth <- ts(bench_star$draws * 0)
+      result$bench_target_dist <- "beta"
+      result$benchmark_target_draws <- t(matrix(tgt - truth, nrow(tgt), dimnames = dimnames(tgt)))
+      result$bench_target_check <- .megb_target_check(truth, tgt, bench_star$draws, bench_star$se)
+    }
   }
 
   class(result) <- c("megb", "xgb", "povmap")

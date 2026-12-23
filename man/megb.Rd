@@ -17,6 +17,7 @@ megb(
   ci_type = NULL,
   bootstrap_refit = c("leaves_only", "full", "lmm_only"),
   bench_target = c("truth", "fixed"),
+  bench_target_dist = c("normal", "beta"),
   B = 100,
   bootstrap_cores = 0,
   conf_level = 0.95,
@@ -159,7 +160,9 @@ area's mean residual entered every replicate on top of the drawn area effect. It
 bootstrap area effects are drawn from the rescaled EBLUPs. \code{"centred"}: the residual pool of each area is centred within
 the area (weighted mean when \code{weightedBS = TRUE}) and scaled by \eqn{\sqrt{n_i/(n_i-1)}}; areas
 with a single sampled unit and unsampled areas draw from the pooled residuals of the areas with at
-least two units. \code{"centred_mm"}: \code{"centred"} plus bootstrap area effects drawn, with
+least two units. An area with two or more sampled units therefore draws only from its own residuals, so its
+sampling error keeps its own size, and an area whose sampled units all have the same residual gets
+none. \code{"centred_mm"}: \code{"centred"} plus bootstrap area effects drawn, with
 replacement, from the sampled areas' centred deviations \eqn{d_i} (weighted mean of the response minus
 its cross-fitted prediction) rescaled to the standard deviation \eqn{\hat\sigma_b(MM)} with
 \eqn{\hat\sigma_b^2(MM) = \max(0, var_w(d_i) - mean_w(\hat\sigma_e^2/n_i))}; zero gives no area
@@ -288,6 +291,24 @@ benchmarked intervals too narrow. It was removed.
     Works with every \code{bootstrap_refit}. The result then holds
     \code{bench_target = "truth"} and \code{benchmark_target_draws}.}
 }}
+
+\item{bench_target_dist}{the distribution of the target error under \code{bench_target = "truth"},
+\code{"normal"} (default) or \code{"beta"}. With \code{"normal"} a replicate's target can fall at or
+below 0, or at or above 1. Under \code{benchmark_type = "logit_raking"} such a target is replaced by
+\eqn{(n p + 2) / (n + 4)}, where p is the target moved to 0 or 1 and n the effective number of sample
+rows of the benchmark group. That can be far from the target, for example when the outcome is a poverty
+gap with a small mean. \code{"beta"} draws the target from a beta distribution whose mean is the simulated
+truth of the group and whose standard deviation is \eqn{SE_g}, so every target lies strictly
+between 0 and 1 and the replacement never applies in the bootstrap. It assumes only that the outcome lies in
+[0, 1], not that it is binary, and stops otherwise. It uses the same random numbers as
+\code{"normal"}, and away from the bounds the two give nearly the same targets. Where \eqn{SE_g} exceeds
+about the distance from the truth to the nearer bound, the standard deviation is reduced to about that
+distance. A simulated truth outside (0, 1) is first moved to 1e-6 or 1 - 1e-6. The point estimate does
+not depend on this argument. With \code{"beta"} the result also holds \code{bench_target_dist},
+\code{benchmark_target_draws} holds the errors used (target minus truth), and \code{bench_target_check} is a
+table with, per benchmark group, the mean truth and target, the root mean square of the error, the share of
+replicates whose normal target is at or outside a bound, the share with a reduced standard deviation
+(\code{se_reduced}) and the share with a truth outside (0, 1) (\code{truth_outside}).}
 
 \item{B}{number of parametric bootstrap iterations for MSE estimation.
 Defaults to \code{100}.}

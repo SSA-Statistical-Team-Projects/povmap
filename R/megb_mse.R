@@ -417,7 +417,8 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
     if (is.null(tau_star_orig_pc))
       stop("bench_target = \"truth\" needs the original-scale bootstrap truth, which needs a back-transformation function.")
     bm_target <- .megb_target_star(tau_star_orig_pc, domains, bench_star$dom_group, bench_star$dom_w,
-                                   bench_star$draws, bench_star$lo, bench_star$hi)
+                                   bench_star$draws, bench_star$lo, bench_star$hi,
+                                   dist = if (is.null(bench_star$dist)) "normal" else bench_star$dist, se = bench_star$se)
     # diagnostic (no effect when unset): options(povmap.diag.range_file = <path>) appends the share of replicate targets / truths / domain truths outside [0,1] or at the logit-raking boundary
     if (!is.null(getOption("povmap.diag.range_file"))) {
       eps <- 1e-7; tp <- tau_star_orig_pc
