@@ -1,6 +1,6 @@
-# Internal: the variance model of the megb bootstrap (boot_var_model = "predicted", opt-in, 23 Dec 2026).
+# Internal: the variance model of the megb bootstrap (boot_var_model = "predicted", the default).
 #
-# With boot_var_model = "constant" (the default) every area effect and every EA error of the bootstrap has the same
+# With boot_var_model = "constant" every area effect and every EA error of the bootstrap has the same
 # variance. Rates and incomes do not behave like that. The spread of a rate is small near 0 and 1, and the spread of an
 # income grows with its level, so one common variance makes the MSE too large where the prediction is low and too small
 # where it is high. Here the variances follow the predicted level through one estimated exponent b,
@@ -49,4 +49,10 @@
   list(sigma_a2 = if (opt$par[2] <= 2e-8) 0 else opt$par[2] * vr, sigma_u2 = opt$par[1] * vr, b = b, basis = basis,
        u_factor = sqrt(H^b / (sum(aw * Hs^b) / sum(aw))), scale_pop = hp^b, scale_smp = h^b,
        convergence = opt$convergence)
+}
+
+# The message of megb() when its default boot_var_model = "predicted" gives way to "constant".
+.megb_var_fallback <- function(why) {
+  message("megb(): the bootstrap variances do not follow the predicted level, because ", why,
+          ". The bootstrap uses boot_var_model = \"constant\". Set it yourself to silence this message.")
 }

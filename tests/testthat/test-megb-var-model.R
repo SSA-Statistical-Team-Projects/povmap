@@ -48,7 +48,7 @@ test_that("megb(boot_var_model = \"predicted\") changes the MSE only, and checks
   run <- function(...) suppressMessages(suppressWarnings(megb(
     y ~ x1 + x2, smp_data = S, pop_data = P[, c("dom", "ea", "x1", "x2")], domains = "dom", mse = TRUE, B = 20,
     tune = FALSE, n_bag = 1, ...)))
-  a <- run(ea_noise_var = "s2", ea_id = "ea"); b <- run(ea_noise_var = "s2", ea_id = "ea", boot_var_model = "predicted")
+  a <- run(ea_noise_var = "s2", ea_id = "ea", boot_var_model = "constant"); b <- run(ea_noise_var = "s2", ea_id = "ea", boot_var_model = "predicted")
   expect_identical(a$ind$Mean, b$ind$Mean)
   expect_false(isTRUE(all.equal(a$var$Mean, b$var$Mean)))
   et <- b$boot_diag$boot_area_var$ea_term
@@ -56,4 +56,40 @@ test_that("megb(boot_var_model = \"predicted\") changes the MSE only, and checks
   expect_null(a$boot_diag$boot_area_var$ea_term$var_exponent)
   expect_error(run(boot_var_model = "predicted"), "ea_noise_var")
   expect_error(run(ea_noise_var = "s2", ea_id = "ea", boot_var_model = "predicted", transformation = "log"), "transformation")
+})
+
+test_that("megb() uses \"predicted\" by default, and \"constant\" with a message where the call lacks what it needs", {
+  skip_on_cran(); skip_if_not_installed("fastmegb"); skip_if_not_installed("lightgbm")
+  set.seed(6); D <- 30; P <- data.frame(dom = rep(sprintf("d%02d", 1:D), each = 10)); n <- nrow(P)
+  P$ea <- seq_len(n); P$x1 <- rnorm(n); P$x2 <- rnorm(n)
+  S <- P[P$dom <= "d24" & rep(1:10, D) <= 5, ]; S$y <- rbinom(nrow(S), 12, plogis(-1 + S$x1)) / 12
+  S$s2 <- mean(S$y * (1 - S$y)) / 11; S$neg <- S$y - 0.2
+  run <- function(..., y = "y") { m <- character(0)
+    fit <- withCallingHandlers(suppressWarnings(megb(
+      stats::reformulate(c("x1", "x2"), y), smp_data = S, pop_data = P[, c("dom", "ea", "x1", "x2")], domains = "dom",
+      mse = TRUE, B = 10, tune = FALSE, n_bag = 1, ...)),
+      message = function(e) { m <<- c(m, conditionMessage(e)); invokeRestart("muffleMessage") })
+    list(fit = fit, msg = grep("boot_var_model", m, value = TRUE)) }
+  same <- function(x, y) { expect_identical(x$fit$ind, y$fit$ind); expect_identical(x$fit$var, y$fit$var) }
+
+  d <- run(ea_noise_var = "s2", ea_id = "ea")
+  expect_identical(d$fit$boot_var_model, "predicted"); expect_length(d$msg, 0)
+  same(d, run(ea_noise_var = "s2", ea_id = "ea", boot_var_model = "predicted"))
+  # household-level data give a noise variance of 0: "predicted" only where the call sets it
+  expect_identical(run(ea_noise_var = 0, boot_var_model = "predicted")$fit$boot_var_model, "predicted")
+
+  falls_back <- function(pattern, ...) {
+    x <- run(...); expect_identical(x$fit$boot_var_model, "constant")
+    expect_length(x$msg, 1); expect_match(x$msg, pattern); same(x, run(..., boot_var_model = "constant")) }
+  falls_back("no EA term")
+  falls_back("ea_var fixes", ea_var = 0.001)
+  falls_back("transformed", ea_noise_var = "s2", transformation = "arcsin")
+  falls_back("household-level", ea_noise_var = 0)
+  falls_back("negative", ea_noise_var = "s2", y = "neg")
+  a <- run(boot_truth = "area"); expect_identical(a$fit$boot_var_model, "constant"); expect_length(a$msg, 0)
+  s <- run(ea_noise_var = "s2", uncertainty = "simulation")
+  expect_identical(s$fit$boot_var_model, "constant"); expect_length(s$msg, 0)
+
+  expect_error(run(ea_noise_var = "s2", ea_var = 0.001, boot_var_model = "predicted"), "ea_noise_var")
+  expect_error(run(ea_noise_var = "s2", y = "neg", boot_var_model = "predicted"), "negative")
 })

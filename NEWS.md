@@ -1,3 +1,9 @@
+# povmap 1.0.8.9048 (development): megb() bootstrap variances follow the predicted level by default
+
+* **Default change.** `megb(boot_var_model = c("predicted", "constant"))`. MSEs and intervals change in calls that give `ea_noise_var` with `transformation = "no"`. Point estimates do not change. `boot_var_model = "constant"` gives the output of 1.0.8.9047 with its default exactly.
+* Where a call that leaves the argument at its default lacks what `"predicted"` needs, megb uses `"constant"` and says so in a message. This happens without `ea_noise_var`, with `ea_var`, with a transformation, and with an outcome that has negative values. `boot_truth = "area"` and `uncertainty = "simulation"` use `"constant"` without a message. A call that sets `"predicted"` itself still stops. With `ea_noise_var = 0` in every row (household-level data) the default is also `"constant"`, with a message, because `"predicted"` has not been tested there. It can still be set. The version used is returned as `boot_var_model`.
+* Give `ea_noise_var` as a pooled variance over the EA's sampled households, and give rates on a 0 to 1 scale. A rate in percent is treated as a level.
+
 # povmap 1.0.8.9047 (development): megb() bootstrap variances that follow the predicted level, opt-in
 
 * New argument `megb(boot_var_model = c("constant", "predicted"))`. The default `"constant"` changes nothing. With `"predicted"` the bootstrap's area effects and EA errors no longer have one variance each. Their variances follow the predicted level through one exponent `b` estimated from the data, on `f(1 - f)` for a rate and on `f` for an outcome of 0 or more. Point estimates do not change. `boot_diag$boot_area_var$ea_term` reports the exponent.

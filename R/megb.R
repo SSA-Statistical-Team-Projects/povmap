@@ -346,8 +346,8 @@
 #'   has not yet been checked against a known truth. The estimates and \code{var} do not
 #'   change. The bounded transformations already clamp their intervals, and the option
 #'   has no effect for them.
-#' @param boot_var_model how the bootstrap's variances vary across areas and EAs, one of \code{"constant"}
-#'   (default) or \code{"predicted"}. It changes the uncertainty only, never the point estimates.
+#' @param boot_var_model how the bootstrap's variances vary across areas and EAs, one of \code{"predicted"}
+#'   (default) or \code{"constant"}. It changes the uncertainty only, never the point estimates.
 #'   \code{"constant"} gives every area effect one variance and every EA error one variance.
 #'   \code{"predicted"} lets both follow the predicted level. The spread of a rate is smaller near 0
 #'   and 1, and the spread of an income grows with its level, so one common variance makes the MSE too
@@ -361,7 +361,12 @@
 #'   \code{ea_noise_var} as a pooled variance divided by the EA's number of sampled households, not as
 #'   each EA's own variance, which is zero in every EA without cases and biases \eqn{\sigma_a^2}. Needs
 #'   \code{boot_truth = "ea"}, \code{ea_noise_var}, \code{transformation = "no"},
-#'   \code{uncertainty = "bootstrap"} and an outcome without negative values.
+#'   \code{uncertainty = "bootstrap"} and an outcome without negative values. Where a call that leaves
+#'   \code{boot_var_model} at its default lacks one of these, megb uses \code{"constant"} and says so in a
+#'   message. A call that sets \code{"predicted"} itself stops instead. The default is also \code{"constant"}, with
+#'   a message, where \code{ea_noise_var} is 0 in every row (household-level data). \code{"predicted"} has not been
+#'   tested there, but can be set. Give rates on a 0 to 1 scale, because a
+#'   rate in percent is treated as a level. The version used is returned as \code{boot_var_model}.
 #' @param boot_synthetic logical, default \code{FALSE}. \code{TRUE} (needs \code{mse = TRUE} and \code{bootstrap_refit = "leaves_only"}) adds
 #'   \code{boot_diag$synthetic}: the point fit's cross-fitted synthetic area prediction (booster part only, no area effect, the normal back-transformation of an
 #'   unsampled area, unbenchmarked, on the reporting scale; with \code{errors = "empirical"} the estimate of an unsampled area uses the smearing
@@ -752,7 +757,7 @@ megb <- function(fixed,
                  ea_var           = NULL,
                  ea_size          = NULL,
                  ea_count         = NULL,
-                 boot_var_model   = c("constant", "predicted"),
+                 boot_var_model   = c("predicted", "constant"),
                  boot_synthetic = FALSE,
                  ci_scale = c("original", "truncated", "logit"),
                  tune             = getOption("megb.tune", TRUE),
@@ -804,8 +809,9 @@ megb <- function(fixed,
   boot_area_var   <- match.arg(boot_area_var)
   boot_truth      <- match.arg(boot_truth)
   .megb_check_ea_args(ea_noise_var, ea_id, ea_var, smp_data, pop_data, ea_size, ea_count)
+  bvm_explicit    <- !missing(boot_var_model)
   boot_var_model  <- match.arg(boot_var_model)
-  if (boot_var_model == "predicted" && isTRUE(mse)) {
+  if (boot_var_model == "predicted" && isTRUE(mse) && bvm_explicit) {
     if (is.null(ea_noise_var) || !is.null(ea_var) || boot_truth != "ea")
       stop("boot_var_model = \"predicted\" estimates the variances itself. It needs boot_truth = \"ea\" and ea_noise_var, without ea_var.")
     if (!identical(transformation, "no"))
@@ -813,10 +819,24 @@ megb <- function(fixed,
     if (identical(match.arg(uncertainty), "simulation"))
       stop("boot_var_model = \"predicted\" is for uncertainty = \"bootstrap\".")
   }
+  # The default "predicted" gives way to "constant" where the call lacks what it needs. No second message where
+  # the one below already says that there is no EA term, and none where the user chose boot_truth = "area" or the
+  # simulation, which has no such variances. Negative outcomes and a noise variance of 0 in every row are found after the fit.
+  if (boot_var_model == "predicted" && !bvm_explicit) {
+    bvm_why <- if (!isTRUE(mse) || boot_truth != "ea" || identical(match.arg(uncertainty), "simulation")) ""
+      else if (!is.null(ea_var)) "ea_var fixes the EA variance"
+      else if (is.null(ea_noise_var)) ""
+      else if (!identical(transformation, "no")) "the outcome is transformed"
+    if (!is.null(bvm_why)) {
+      if (nzchar(bvm_why)) .megb_var_fallback(bvm_why)
+      boot_var_model <- "constant"
+    }
+  }
   # boot_truth = "ea" (the default) needs the sampling noise of each sample row, or sigma_a^2 itself. Without
   # either, the EA-level variance cannot be told apart from that noise, so the bootstrap stays as before.
   if (boot_truth == "ea" && isTRUE(mse) && is.null(ea_noise_var) && is.null(ea_var)) {
     message("megb(): the bootstrap truth has no EA term, because neither ea_noise_var nor ea_var was given. ",
+            "The bootstrap variances also do not follow the predicted level (boot_var_model = \"constant\"). ",
             "For an EA-level model, pass ea_noise_var (the sampling variance of each sample row's direct value, ",
             "on the model scale) and, if possible, ea_id. Set boot_truth = \"area\" to silence this message.")
     boot_truth <- "area"
@@ -1431,6 +1451,14 @@ megb <- function(fixed,
       boot_pop_data$.megb_ea_id <- .ea_cols$pop_id
       boot_pop_data$.megb_ea_m  <- .ea_cols$pop_m   # ea_size: the EAs of each row's unit (NULL leaves no column)
     }
+    if (boot_var_model == "predicted" && !bvm_explicit) {
+      bvm_why <- if (any(megb_fit$inp_smp_data$target_var < 0, na.rm = TRUE)) "the outcome has negative values"
+        else if (all(boot_smp_data$.megb_ea_s2 == 0)) "ea_noise_var is 0 (household-level data), where this has not been tested"
+      if (!is.null(bvm_why)) {
+        .megb_var_fallback(bvm_why)
+        boot_var_model <- "constant"
+      }
+    }
     # uncertainty = "simulation": the PSU ids travel as a column too.
     if (!is.null(psu)) {
       if (nrow(fwk$smp_data) != nrow(boot_smp_data))
@@ -1866,7 +1894,7 @@ megb <- function(fixed,
     result$bench_boundary_targets <- .bd_env$boundary   # NULL when no target is exactly 0 or 1
   }
   if (isTRUE(mse)) {
-    result$boot_truth <- boot_truth; result$uncertainty <- uncertainty
+    result$boot_truth <- boot_truth; result$boot_var_model <- boot_var_model; result$uncertainty <- uncertainty
     result$mse_type <- mse_type; result$ci_type <- ci_type
   }
   result$n_clipped <- clipped
