@@ -1,8 +1,8 @@
 testthat::skip_on_cran()
 
-# bench_boundary: what logit raking does with a benchmark target of exactly 0 or 1. "agresti_coull" (default) rakes to
+# bench_boundary: what logit raking does with a benchmark target of exactly 0 or 1. "agresti_coull" (the old default) rakes to
 # (n p + 2) / (n + 4), "model" to (n p + 4 m) / (n + 4) with m the group's own mean before benchmarking, "estimated" to
-# (n p + k m) / (n + k) with an estimated weight k.
+# (n p + k m) / (n + k) with an estimated weight k (default).
 
 bd <- function(target, est = c(0.01, 0.03, 0.02, 0.4, 0.6), boundary = NULL, w = c(1, 3, 2, 1, 1), cache = NULL) {
   dom <- paste0("d", 1:5); reg <- c("A", "A", "A", "B", "B")
@@ -38,8 +38,11 @@ test_that("megb: only the groups on the boundary change, and the table reports t
   skip_if_not_installed("fastmegb")
   cfg <- list(f = p ~ x1 + x2, tr = "no", bt = "logit_raking"); tg <- c(A = 0, B = 0.45, C = 0.5); se <- c(A = 0.02, B = 0.03, C = 0.03)
   run <- function(...) megb_bench_run(cfg, benchmark = tg, bench_target = "truth", benchmark_target_se = se, bench_target_dist = "beta", ...)
-  d <- run(); e <- run(bench_boundary = "agresti_coull"); m <- run(bench_boundary = "model")
-  expect_identical(d$ind, e$ind); expect_identical(d$CI, e$CI); expect_null(d$bench_boundary_targets)
+  d <- run(bench_boundary = "agresti_coull"); m <- run(bench_boundary = "model"); e <- run(); e2 <- run(bench_boundary = "estimated")
+  expect_identical(e$ind, e2$ind); expect_identical(e$CI, e2$CI); expect_identical(e$bench_boundary, "estimated")   # the default
+  expect_null(d$bench_boundary_targets); expect_null(d$bench_boundary)
+  # not reported where the rule plays no part
+  expect_null(megb_bench_run(list(f = p ~ x1 + x2, tr = "no", bt = "ratio"), benchmark = c(A = .4, B = .45, C = .5))$bench_boundary)
   p <- megb_bench_data()$pop; g <- p$reg[match(as.character(m$ind$Domain), as.character(p$dom))]
   expect_identical(m$ind$Mean_bench[g != "A"], d$ind$Mean_bench[g != "A"])
   expect_identical(m$ind$Mean, d$ind$Mean); expect_identical(m$var_bench, d$var_bench)   # beta replicates never reach a bound
@@ -54,8 +57,8 @@ test_that("xgb: the model rule reaches the point estimate and the table", {
   d <- megb_bench_data(); p <- d$pop; d$smp$cell <- paste0("s", seq_len(nrow(d$smp))); d$pop$cell <- paste0("p", seq_len(nrow(d$pop))); d$pop$cell[seq_len(nrow(d$smp))] <- d$smp$cell
   f <- function(...) suppressWarnings(suppressMessages(xgb(p ~ x1 + x2, smp_data = d$smp, pop_data = d$pop, domains = "dom", sub_domains = "cell",
          pop_weights = "w", transformation = "no", bootstrap = FALSE, benchmark = c(A = 0, B = 0.45, C = 0.5), benchmark_type = "logit_raking", benchmark_level = "reg", ...)))
-  a <- f(); b <- f(bench_boundary = "model")
-  expect_identical(f(bench_boundary = "agresti_coull")$ind, a$ind)
+  a <- f(bench_boundary = "agresti_coull"); b <- f(bench_boundary = "model")
+  expect_null(a$bench_boundary_targets); expect_identical(f()$ind, f(bench_boundary = "estimated")$ind); expect_identical(f()$bench_boundary, "estimated")
   expect_identical(b$bench_boundary_targets$group, "A")
   g <- p$reg[match(as.character(b$ind$Domain), as.character(p$dom))]
   expect_equal(b$ind$Mean_bench[g != "A"], a$ind$Mean_bench[g != "A"]); expect_lt(max(b$ind$Mean_bench[g == "A"]), min(1, max(a$ind$Mean_bench[g == "A"])))
@@ -114,7 +117,7 @@ test_that("megb and xgb: the estimated rule reaches the estimate, the table and 
   }
   f <- function(...) megb_bench_run(list(f = p ~ x1 + x2, tr = "no", bt = "logit_raking"), benchmark = tg, bench_target = "truth",
                                     benchmark_target_se = c(A = 0.3, B = 0.3, C = 0.3), bench_target_dist = "normal", ...)
-  a <- f(bench_boundary = "estimated"); b <- f()
+  a <- f(); b <- f(bench_boundary = "agresti_coull")
   expect_false(identical(a$var_bench, b$var_bench))   # normal ones do
   d$smp$cell <- paste0("s", seq_len(nrow(d$smp))); d$pop$cell <- paste0("p", seq_len(nrow(d$pop))); d$pop$cell[seq_len(nrow(d$smp))] <- d$smp$cell
   x <- suppressWarnings(suppressMessages(xgb(p ~ x1 + x2, smp_data = d$smp, pop_data = d$pop, domains = "dom", sub_domains = "cell",

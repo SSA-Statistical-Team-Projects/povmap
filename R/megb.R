@@ -295,19 +295,20 @@
 #'   error for some benchmark group (a warning is given; the perturbation or the target
 #'   error adds nothing there).
 #' @param bench_boundary what \code{benchmark_type = "logit_raking"} does with a benchmark target of exactly 0 or 1 (within
-#'   1e-7), which it cannot reach. \code{"agresti_coull"} (default) rakes to \eqn{(n p + 2) / (n + 4)}, with p
+#'   1e-7), which it cannot reach. \code{"agresti_coull"} (the default until 1.0.8.9044) rakes to \eqn{(n p + 2) / (n + 4)}, with p
 #'   the target and n the effective number of sample rows of the group (Kish, divided by the pooled design effect when
 #'   one is supplied). This pools the target with one half, which is far from the truth for a rare or nearly universal
 #'   outcome and for a poverty gap. \code{"model"} pools it with the group's own model-based estimate m
 #'   instead, \eqn{(n p + 4 m) / (n + 4)}, where m is the population-weighted mean of the estimates before
 #'   benchmarking. The result lies between the target and the model, whatever the type of outcome in [0, 1]. Both
 #'   act on the point estimate and on every bootstrap replicate whose target is on the boundary. Other targets are not
-#'   affected. \code{"estimated"} is the rule of \code{"model"} with an estimated weight k instead of 4,
+#'   affected. \code{"estimated"} (default since 23 Dec 2026) is the rule of \code{"model"} with an estimated weight k instead of 4,
 #'   \eqn{(n p + k m) / (n + k)}. The weight is \eqn{k = \phi / \rho}. \eqn{\phi} is the variance of a sample row's
 #'   outcome within the groups as a share of \eqn{p (1 - p)}, at most 1. \eqn{\rho} measures how far the model misses
 #'   the groups' targets beyond their sampling error, as a share of \eqn{m (1 - m)}. It is pooled over all groups and
 #'   pulled to 0.05 with the weight of 10 groups, because few groups say little about it. The better the model fits the
-#'   groups' targets, the more weight it gets. The result with \code{"model"} or \code{"estimated"} also holds
+#'   groups' targets, the more weight it gets. \code{options(povmap.bench_boundary_ac = FALSE)}, which rakes to
+#'   exactly 0 or 1, acts only with \code{"agresti_coull"}. The result with \code{"model"} or \code{"estimated"} also holds
 #'   \code{bench_boundary} and, when some target is exactly 0 or 1, the table \code{bench_boundary_targets} with the
 #'   target, n, m, the weight of the model and the target used per group. With \code{"estimated"} the table also has
 #'   \eqn{\phi} and \eqn{\rho}, and \code{rho_raw}, the value of \eqn{\rho} before it is pulled to 0.05.
@@ -725,7 +726,7 @@ megb <- function(fixed,
                  perturb_benchmark = FALSE,
                  benchmark_target_se = NULL,
                  allow_zero_benchmark_se = FALSE,
-                 bench_boundary   = c("agresti_coull", "model", "estimated"),
+                 bench_boundary   = c("estimated", "model", "agresti_coull"),
                  arcsin_backtransform = c("exact", "plain"),
                  errors           = c("empirical", "normal"),
                  boot_area_var = c("centred", "centred_mm"),
@@ -1156,7 +1157,7 @@ megb <- function(fixed,
   # ── 6b. Benchmarking of point estimates ───────────────────────────────────────
   ind_bench <- NULL
   if (!is.null(benchmark)) {
-    .bd_env <- if (bench_boundary != "agresti_coull") list2env(list(record_boundary = TRUE), parent = emptyenv())   # collects the groups with a target of exactly 0 or 1
+    .bd_env <- if (bench_boundary != "agresti_coull" && identical(benchmark_type, "logit_raking")) list2env(list(record_boundary = TRUE), parent = emptyenv())   # collects the groups with a target of exactly 0 or 1
     bench_vals <- add_benchmark_megb(
       x               = ind$Mean,
       domain_labels   = ind$Domain,
@@ -1833,7 +1834,7 @@ megb <- function(fixed,
   result$errors <- attr(point_bt, "errors")
   result$clip_units <- clip_bounds
   result$clip <- clip_info
-  if (!is.null(benchmark) && bench_boundary != "agresti_coull") {
+  if (!is.null(benchmark) && !is.null(.bd_env)) {
     result$bench_boundary <- bench_boundary
     result$bench_boundary_targets <- .bd_env$boundary   # NULL when no target is exactly 0 or 1
   }

@@ -76,7 +76,9 @@ test_that("megb: beta keeps the point estimate, avoids the boundary replacement 
   # with no boundary replacement available at all, the beta fit is the same: the rule never applied
   withr::with_options(list(povmap.bench_boundary_ac = FALSE), b0 <- gap_run(bench_target_dist = "beta"))
   expect_identical(b0$var_bench, b$var_bench)
-  expect_false(identical(withr::with_options(list(povmap.bench_boundary_ac = FALSE), gap_run(bench_target_dist = "normal"))$var_bench, n$var_bench))
+  old <- gap_run(bench_target_dist = "normal", bench_boundary = "agresti_coull")   # normal targets do meet the old replacement
+  expect_false(identical(withr::with_options(list(povmap.bench_boundary_ac = FALSE), gap_run(bench_target_dist = "normal", bench_boundary = "agresti_coull"))$var_bench, old$var_bench))
+  expect_lt(mean(b$var_bench$Mean), mean(old$var_bench$Mean))
   expect_lt(mean(b$var_bench$Mean), mean(n$var_bench$Mean))
 })
 
