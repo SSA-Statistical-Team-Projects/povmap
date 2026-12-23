@@ -47,6 +47,7 @@ xgb(
   perturb_benchmark = FALSE,
   benchmark_target_se = NULL,
   allow_zero_benchmark_se = FALSE,
+  bench_boundary = c("agresti_coull", "model"),
   verbose = FALSE,
   configs = NULL,
   config_seed = NULL,
@@ -261,6 +262,17 @@ with. An error is raised if any benchmark group is missing from the vector,
 or (with \code{perturb_benchmark = TRUE}) if any supplied value is zero,
 negative or non-finite; see \code{allow_zero_benchmark_se}.
 Defaults to \code{NULL} (use the internal Horvitz-Thompson SE).}
+
+\item{bench_boundary}{what \code{benchmark_type = "logit_raking"} does with a benchmark target of exactly 0 or 1 (within
+1e-7), which it cannot reach. \code{"agresti_coull"} (default) rakes to \eqn{(n p + 2) / (n + 4)}, with p
+the target and n the effective number of sample rows of the group (Kish, divided by the pooled design effect when
+one is supplied). This pools the target with one half, which is far from the truth for a rare or nearly universal
+outcome and for a poverty gap. \code{"model"} pools it with the group's own model-based estimate m
+instead, \eqn{(n p + 4 m) / (n + 4)}, where m is the population-weighted mean of the estimates before
+benchmarking. The result lies between the target and the model, whatever the type of outcome in [0, 1]. Both
+act on the point estimate and on every bootstrap replicate whose target is on the boundary. Other targets are not
+affected. With \code{"model"} the result also holds \code{bench_boundary} and, when some target is exactly 0 or 1,
+the table \code{bench_boundary_targets} with the target, n, m and the target used per group.}
 
 \item{allow_zero_benchmark_se}{logical. A direct estimate at the boundary of
 its range (a proportion of exactly 0 or 1, an all-identical sample) has a

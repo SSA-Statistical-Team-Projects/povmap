@@ -15,7 +15,8 @@
 # .cache: optional environment for callers that benchmark many replicates of one fit (megb's bootstrap). The domain list and the domain -> benchmark-group
 # crosswalk depend only on framework$pop_data, so they are computed on the first call and reused; the values are the ones computed without the cache.
 benchmark_xgb_level <- function (point_estim, framework, fixed, benchmark,
-                                 benchmark_type, benchmark_level,benchmark_weights = NULL, .cache = NULL) {
+                                 benchmark_type, benchmark_level,benchmark_weights = NULL, .cache = NULL,
+                                 boundary = "agresti_coull") {
 
   # Alignment guard. The point estimates must carry their domain labels (point_estim$ind$Domain): they are matched
   # to domains BY NAME below, so their order is free, but they must cover exactly the domains of pop_data, once each.
@@ -101,6 +102,11 @@ benchmark_xgb_level <- function (point_estim, framework, fixed, benchmark,
       # replaces a target at or below eps / at or above 1 - eps by (n p + 2) / (n + 4), p the target clipped to [0, 1], and rakes to it (the clamp of the ward predictions is unchanged).
       # Applies to the real fit and to every replicate, which both come through here. Groups without an n keep the boundary rule below.
       .ac_n <- getOption("povmap.bench_boundary_ac")
+      # boundary = "model" (megb() and xgb() argument bench_boundary) pools the target with the group's own model-based mean instead of with 1/2:
+      # (n p + 4 m) / (n + 4), m the population-weighted mean of the estimates clamped to [0, 1]. The weight 4 is the Agresti-Coull one, whose rule is
+      # the case m = 1/2. It then always computes n, also under povmap.bench_boundary_ac = FALSE, and uses n = 1 for a group without one.
+      .bd_model <- identical(boundary, "model")
+      if (.bd_model && isFALSE(.ac_n)) .ac_n <- NULL
       # Default ON (2026-11-05): when the option is unset, n is the Kish effective sample size of the sample weights in the benchmark group, divided by the pooled DEFF (at least 1) of options(povmap.bench_boundary_deff) (scalar), else computed from options(povmap.bench_boundary_se) (named direct SEs per group), else 1. Opt out with options(povmap.bench_boundary_ac = FALSE). A supplied named vector overrides.
       if (is.null(.ac_n)) {
         if (is.null(.cache$ac_n)) {
@@ -121,7 +127,13 @@ benchmark_xgb_level <- function (point_estim, framework, fixed, benchmark,
         }
         .ac_n <- .cache$ac_n
       } else if (isFALSE(.ac_n)) .ac_n <- NULL
-      if (!is.null(.ac_n) && (target <= eps || target >= 1 - eps) && !is.na(.ac_n[as.character(lev)]) && is.finite(.ac_n[as.character(lev)])) {
+      if (.bd_model && (target <= eps || target >= 1 - eps)) {
+        .nn <- as.numeric(.ac_n[as.character(lev)]); if (length(.nn) != 1L || !is.finite(.nn)) .nn <- 1
+        .mm <- stats::weighted.mean(pe_clamped[idx], w = benchmark_df[idx, framework$pop_weights])
+        .t0 <- min(max(target, 0), 1); target <- (.nn * .t0 + 4 * .mm) / (.nn + 4)
+        if (isTRUE(.cache$record_boundary)) .cache$boundary <- rbind(.cache$boundary, data.frame(group = as.character(lev), target = .t0, n = .nn, model_mean = .mm,
+                                                                                 target_used = target, stringsAsFactors = FALSE))
+      } else if (!is.null(.ac_n) && (target <= eps || target >= 1 - eps) && !is.na(.ac_n[as.character(lev)]) && is.finite(.ac_n[as.character(lev)])) {
         .nn <- as.numeric(.ac_n[as.character(lev)]); target <- (.nn * min(max(target, 0), 1) + 2) / (.nn + 4)
       }
       # Boundary targets: logit raking cannot reach exactly 0 or 1
