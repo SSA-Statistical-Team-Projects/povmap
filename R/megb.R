@@ -292,6 +292,16 @@
 #' @param allow_zero_benchmark_se logical, default \code{FALSE}. Allows a zero standard
 #'   error for some benchmark group (a warning is given; the perturbation or the target
 #'   error adds nothing there).
+#' @param bench_boundary what \code{benchmark_type = "logit_raking"} does with a benchmark target of exactly 0 or 1 (within
+#'   1e-7), which it cannot reach. \code{"agresti_coull"} (default) rakes to \eqn{(n p + 2) / (n + 4)}, with p
+#'   the target and n the effective number of sample rows of the group (Kish, divided by the pooled design effect when
+#'   one is supplied). This pools the target with one half, which is far from the truth for a rare or nearly universal
+#'   outcome and for a poverty gap. \code{"model"} pools it with the group's own model-based estimate m
+#'   instead, \eqn{(n p + 4 m) / (n + 4)}, where m is the population-weighted mean of the estimates before
+#'   benchmarking. The result lies between the target and the model, whatever the type of outcome in [0, 1]. Both
+#'   act on the point estimate and on every bootstrap replicate whose target is on the boundary. Other targets are not
+#'   affected. With \code{"model"} the result also holds \code{bench_boundary} and, when some target is exactly 0 or 1,
+#'   the table \code{bench_boundary_targets} with the target, n, m and the target used per group.
 #' @param arcsin_backtransform one of \code{"exact"} (default) or \code{"plain"}; used only with
 #'   \code{transformation = "arcsin"}. \code{"exact"} back-transforms each census cell with the exact
 #'   mean of \eqn{\sin^2} under normal error, \eqn{1/2 - 1/2 \cos(2\mu) e^{-2v}}, where \eqn{v} is
@@ -706,6 +716,7 @@ megb <- function(fixed,
                  perturb_benchmark = FALSE,
                  benchmark_target_se = NULL,
                  allow_zero_benchmark_se = FALSE,
+                 bench_boundary   = c("agresti_coull", "model"),
                  arcsin_backtransform = c("exact", "plain"),
                  errors           = c("empirical", "normal"),
                  boot_area_var = c("centred", "centred_mm"),
@@ -760,6 +771,7 @@ megb <- function(fixed,
   }
   dist_explicit     <- !missing(bench_target_dist)
   bench_target_dist <- match.arg(bench_target_dist)
+  bench_boundary    <- match.arg(bench_boundary)
   arcsin_backtransform <- match.arg(arcsin_backtransform)
   errors          <- match.arg(errors)
   boot_area_var   <- match.arg(boot_area_var)
@@ -911,7 +923,8 @@ megb <- function(fixed,
   # which benchmark_ebp_level does not implement and would silently return
   # all-NA Mean_bench).
   add_benchmark_megb <- function(x, benchmark_level, fwk, fixed,
-                                 benchmark, benchmark_type, domain_labels = NULL, .cache = NULL) {
+                                 benchmark, benchmark_type, domain_labels = NULL, .cache = NULL,
+                                 boundary = "agresti_coull") {
     # Carry the domain labels so benchmark_xgb_level matches the estimates to domains by name (it refuses unlabelled
     # estimates). Every caller passes them: the point estimate and each bootstrap replicate (benchmark_fn).
     point_estim       <- if (!is.null(domain_labels))
@@ -937,7 +950,8 @@ megb <- function(fixed,
         benchmark       = benchmark,
         benchmark_type  = benchmark_type,
         benchmark_level = benchmark_level,
-        .cache          = .cache)
+        .cache          = .cache,
+        boundary        = boundary)
     }
     point_estim$ind$Mean_bench
   }
@@ -1133,6 +1147,7 @@ megb <- function(fixed,
   # ── 6b. Benchmarking of point estimates ───────────────────────────────────────
   ind_bench <- NULL
   if (!is.null(benchmark)) {
+    .bd_env <- if (bench_boundary == "model") list2env(list(record_boundary = TRUE), parent = emptyenv())   # collects the groups with a target of exactly 0 or 1
     bench_vals <- add_benchmark_megb(
       x               = ind$Mean,
       domain_labels   = ind$Domain,
@@ -1140,7 +1155,9 @@ megb <- function(fixed,
       fwk             = fwk,
       fixed           = fixed,
       benchmark       = benchmark,
-      benchmark_type  = benchmark_type
+      benchmark_type  = benchmark_type,
+      .cache          = .bd_env,
+      boundary        = bench_boundary
     )
     # Guard against silent benchmark failures (unsupported benchmark_type,
     # missing benchmark_level column, etc.) which previously surfaced as
@@ -1256,7 +1273,8 @@ megb <- function(fixed,
         fixed           = .fixed,
         benchmark       = bm_val,
         benchmark_type  = .bm_type,
-        .cache          = .bm_cache
+        .cache          = .bm_cache,
+        boundary        = .boundary
       )
     }
     # What the workers receive: the framework without the census columns benchmark_fn never reads, and the formula
@@ -1268,6 +1286,7 @@ megb <- function(fixed,
         .bm       = benchmark,
         .bm_level = benchmark_level,
         .bm_type  = benchmark_type,
+        .boundary = bench_boundary,
         .bm_w_var = if (!is.null(fwk$benchmark_weights)) fwk$benchmark_weights
                     else fwk$smp_weights,
         .fwk      = .megb_lean_framework(fwk, benchmark_level),
@@ -1805,6 +1824,10 @@ megb <- function(fixed,
   result$errors <- attr(point_bt, "errors")
   result$clip_units <- clip_bounds
   result$clip <- clip_info
+  if (!is.null(benchmark) && bench_boundary == "model") {
+    result$bench_boundary <- "model"
+    result$bench_boundary_targets <- .bd_env$boundary   # NULL when no target is exactly 0 or 1
+  }
   if (isTRUE(mse)) {
     result$boot_truth <- boot_truth; result$uncertainty <- uncertainty
     result$mse_type <- mse_type; result$ci_type <- ci_type

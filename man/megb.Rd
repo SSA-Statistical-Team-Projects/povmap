@@ -43,6 +43,7 @@ megb(
   perturb_benchmark = FALSE,
   benchmark_target_se = NULL,
   allow_zero_benchmark_se = FALSE,
+  bench_boundary = c("agresti_coull", "model"),
   arcsin_backtransform = c("exact", "plain"),
   errors = c("empirical", "normal"),
   boot_area_var = c("centred", "centred_mm"),
@@ -645,6 +646,17 @@ is not benchmarked in the point estimate or in the bootstrap, and needs no stand
 
 \item{allow_zero_benchmark_se}{logical, default \code{FALSE}. Allows a zero standard
 error for some benchmark group (a warning is given; the perturbation or the target error adds nothing there).}
+
+\item{bench_boundary}{what \code{benchmark_type = "logit_raking"} does with a benchmark target of exactly 0 or 1 (within
+1e-7), which it cannot reach. \code{"agresti_coull"} (default) rakes to \eqn{(n p + 2) / (n + 4)}, with p
+the target and n the effective number of sample rows of the group (Kish, divided by the pooled design effect when
+one is supplied). This pools the target with one half, which is far from the truth for a rare or nearly universal
+outcome and for a poverty gap. \code{"model"} pools it with the group's own model-based estimate m
+instead, \eqn{(n p + 4 m) / (n + 4)}, where m is the population-weighted mean of the estimates before
+benchmarking. The result lies between the target and the model, whatever the type of outcome in [0, 1]. Both
+act on the point estimate and on every bootstrap replicate whose target is on the boundary. Other targets are not
+affected. With \code{"model"} the result also holds \code{bench_boundary} and, when some target is exactly 0 or 1,
+the table \code{bench_boundary_targets} with the target, n, m and the target used per group.}
 
 \item{arcsin_backtransform}{one of \code{"exact"} (default) or \code{"plain"}; used only with
 \code{transformation = "arcsin"}. \code{"exact"} back-transforms each census cell with the exact

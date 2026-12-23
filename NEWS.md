@@ -1,3 +1,9 @@
+# povmap 1.0.8.9044 (development): opt-in model-based rule for benchmark targets of exactly 0 or 1
+
+* **New argument of `megb()` and `xgb()`, default unchanged.** `bench_boundary = c("agresti_coull", "model")`. Logit raking cannot reach a target of exactly 0 or 1. The default replaces such a target by `(n p + 2) / (n + 4)`, which pools it with one half. For a poverty gap, a rare outcome or a nearly universal one this moves the estimates far from the truth. `"model"` pools the target with the group's own model-based mean m instead, `(n p + 4 m) / (n + 4)`. It does not need to know whether the outcome is a proportion.
+* It acts on the point estimate and on replicates whose target is on the boundary. Other targets are not affected. The result then holds `bench_boundary_targets`, a table of the groups concerned.
+* In 896 synthetic states with a target of exactly 0 or 1, the root mean squared error of the benchmarked area estimates was 6 to 60 times smaller than under the default rule. It was also as small as, or smaller than, raking to exactly 0 or 1 in nearly every setting.
+
 # povmap 1.0.8.9043 (development): opt-in beta draws of the benchmark target in megb()'s bootstrap
 
 * **New argument, default unchanged.** `megb(bench_target_dist = c("normal", "beta"))`. Under `bench_target = "truth"`, each bootstrap replicate is benchmarked to its simulated group truth plus a normal draw with the target's standard error. That target can fall at or below 0, or at or above 1. Logit raking then replaced it by the Agresti-Coull value `(n p + 2) / (n + 4)`, with n the Kish effective number of sample rows of the group (divided by the pooled design effect when one is supplied). For a poverty gap this value can exceed the gap itself, which inflates the bootstrap MSE. Nigeria found this in a census-based simulation.
