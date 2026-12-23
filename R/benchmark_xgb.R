@@ -91,6 +91,47 @@ benchmark_xgb_level <- function (point_estim, framework, fixed, benchmark,
     logit_pe <- log(pe_clamped / (1 - pe_clamped))
     benchmark_df$xgb_bench <- benchmark_df$point_estim  # initialize
     levels <- unique(benchmark_df[, benchmark_level])
+    # Agresti-Coull boundary target (NOT upstream, opt-in; default off = unchanged): options(povmap.bench_boundary_ac = <named numeric vector, design-effective n per benchmark group>)
+    # replaces a target at or below eps / at or above 1 - eps by (n p + 2) / (n + 4), p the target clipped to [0, 1], and rakes to it (the clamp of the ward predictions is unchanged).
+    # Applies to the real fit and to every replicate, which both come through here. Groups without an n keep the boundary rule below.
+    .ac_n <- getOption("povmap.bench_boundary_ac")
+    # boundary = "model" (megb() and xgb() argument bench_boundary) pools the target with the group's own model-based mean instead of with 1/2:
+    # (n p + 4 m) / (n + 4), m the population-weighted mean of the estimates clamped to [0, 1]. The weight 4 is the Agresti-Coull one, whose rule is
+    # the case m = 1/2. It then always computes n, also under povmap.bench_boundary_ac = FALSE, and uses n = 1 for a group without one.
+    # boundary = "estimated" does the same with an estimated weight k instead of 4 (.bench_boundary_weight()): (n p + k m) / (n + k).
+    .bd_model <- boundary %in% c("model", "estimated")
+    if (.bd_model && isFALSE(.ac_n)) .ac_n <- NULL
+    # Default ON (2026-11-05): when the option is unset, n is the Kish effective sample size of the sample weights in the benchmark group, divided by the pooled DEFF (at least 1) of options(povmap.bench_boundary_deff) (scalar), else computed from options(povmap.bench_boundary_se) (named direct SEs per group), else 1. Opt out with options(povmap.bench_boundary_ac = FALSE). A supplied named vector overrides.
+    if (is.null(.ac_n)) {
+      if (is.null(.cache$ac_n)) {
+        .sw <- if (is.null(framework$smp_weights)) rep(1, nrow(framework$smp_data)) else framework$smp_data[[framework$smp_weights]]; .sg <- as.character(framework$smp_data[[benchmark_level]])
+        .dd <- getOption("povmap.bench_boundary_deff")
+        .se <- getOption("povmap.bench_boundary_se")
+        if (is.null(.dd) && !is.null(.se)) {
+          # pooled DEFF as in the overnight runs: deff_g = se_g^2 * neff_g / (p_g (1 - p_g)), median over groups with 0.02 < p < 0.98, at least 1
+          .neff <- tapply(.sw, .sg, function(w) { w <- w[is.finite(w)]; sum(w)^2 / sum(w^2) })
+          .pg <- tapply(seq_along(.sw), .sg, function(i) stats::weighted.mean(framework$smp_data[[paste0(fixed[2])]][i], .sw[i], na.rm = TRUE))
+          .sev <- as.numeric(.se[names(.neff)]); .dg <- .sev^2 * as.numeric(.neff) / (as.numeric(.pg) * (1 - as.numeric(.pg)))
+          .ok <- is.finite(.dg) & as.numeric(.pg) > 0.02 & as.numeric(.pg) < 0.98
+          .dd <- if (any(.ok)) max(stats::median(.dg[.ok]), 1) else 1
+        }
+        if (is.null(.dd)) .dd <- 1   # no design information in the package: supply povmap.bench_boundary_deff or povmap.bench_boundary_se
+        .dd <- max(.dd, 1e-8)
+        .cache$ac_n <- tapply(.sw, .sg, function(w) { w <- w[is.finite(w)]; max(sum(w)^2 / sum(w^2) / .dd, 1) })
+      }
+      .ac_n <- .cache$ac_n
+    } else if (isFALSE(.ac_n)) .ac_n <- NULL
+    .bd_wt <- NULL
+    if (boundary == "estimated") {
+      .first <- match(levels, benchmark_df[, benchmark_level]); .tg <- benchmark_df$Mean[.first]
+      if (any(.tg <= eps | .tg >= 1 - eps, na.rm = TRUE)) {
+        if (is.null(.cache$phi)) .cache$phi <- .bench_boundary_phi(framework$smp_data[[paste0(fixed[2])]],
+          if (is.null(framework$smp_weights)) NULL else framework$smp_data[[framework$smp_weights]], framework$smp_data[[benchmark_level]])
+        .gm <- vapply(levels, function(l) { i <- which(benchmark_df[, benchmark_level] == l)
+          stats::weighted.mean(pe_clamped[i], w = benchmark_df[i, framework$pop_weights]) }, numeric(1))
+        .bd_wt <- .bench_boundary_weight(pmin(pmax(.tg, 0), 1), .gm, as.numeric(.ac_n[as.character(levels)]), .cache$phi)
+      }
+    }
     for (lev in levels) {
       idx <- benchmark_df[, benchmark_level] == lev
       target <- benchmark_df$Mean[idx][1]
@@ -98,41 +139,16 @@ benchmark_xgb_level <- function (point_estim, framework, fixed, benchmark,
         benchmark_df$xgb_bench[idx] <- benchmark_df$point_estim[idx]
         next
       }
-      # Agresti-Coull boundary target (NOT upstream, opt-in; default off = unchanged): options(povmap.bench_boundary_ac = <named numeric vector, design-effective n per benchmark group>)
-      # replaces a target at or below eps / at or above 1 - eps by (n p + 2) / (n + 4), p the target clipped to [0, 1], and rakes to it (the clamp of the ward predictions is unchanged).
-      # Applies to the real fit and to every replicate, which both come through here. Groups without an n keep the boundary rule below.
-      .ac_n <- getOption("povmap.bench_boundary_ac")
-      # boundary = "model" (megb() and xgb() argument bench_boundary) pools the target with the group's own model-based mean instead of with 1/2:
-      # (n p + 4 m) / (n + 4), m the population-weighted mean of the estimates clamped to [0, 1]. The weight 4 is the Agresti-Coull one, whose rule is
-      # the case m = 1/2. It then always computes n, also under povmap.bench_boundary_ac = FALSE, and uses n = 1 for a group without one.
-      .bd_model <- identical(boundary, "model")
-      if (.bd_model && isFALSE(.ac_n)) .ac_n <- NULL
-      # Default ON (2026-11-05): when the option is unset, n is the Kish effective sample size of the sample weights in the benchmark group, divided by the pooled DEFF (at least 1) of options(povmap.bench_boundary_deff) (scalar), else computed from options(povmap.bench_boundary_se) (named direct SEs per group), else 1. Opt out with options(povmap.bench_boundary_ac = FALSE). A supplied named vector overrides.
-      if (is.null(.ac_n)) {
-        if (is.null(.cache$ac_n)) {
-          .sw <- if (is.null(framework$smp_weights)) rep(1, nrow(framework$smp_data)) else framework$smp_data[[framework$smp_weights]]; .sg <- as.character(framework$smp_data[[benchmark_level]])
-          .dd <- getOption("povmap.bench_boundary_deff")
-          .se <- getOption("povmap.bench_boundary_se")
-          if (is.null(.dd) && !is.null(.se)) {
-            # pooled DEFF as in the overnight runs: deff_g = se_g^2 * neff_g / (p_g (1 - p_g)), median over groups with 0.02 < p < 0.98, at least 1
-            .neff <- tapply(.sw, .sg, function(w) { w <- w[is.finite(w)]; sum(w)^2 / sum(w^2) })
-            .pg <- tapply(seq_along(.sw), .sg, function(i) stats::weighted.mean(framework$smp_data[[paste0(fixed[2])]][i], .sw[i], na.rm = TRUE))
-            .sev <- as.numeric(.se[names(.neff)]); .dg <- .sev^2 * as.numeric(.neff) / (as.numeric(.pg) * (1 - as.numeric(.pg)))
-            .ok <- is.finite(.dg) & as.numeric(.pg) > 0.02 & as.numeric(.pg) < 0.98
-            .dd <- if (any(.ok)) max(stats::median(.dg[.ok]), 1) else 1
-          }
-          if (is.null(.dd)) .dd <- 1   # no design information in the package: supply povmap.bench_boundary_deff or povmap.bench_boundary_se
-          .dd <- max(.dd, 1e-8)
-          .cache$ac_n <- tapply(.sw, .sg, function(w) { w <- w[is.finite(w)]; max(sum(w)^2 / sum(w^2) / .dd, 1) })
-        }
-        .ac_n <- .cache$ac_n
-      } else if (isFALSE(.ac_n)) .ac_n <- NULL
       if (.bd_model && (target <= eps || target >= 1 - eps)) {
         .nn <- as.numeric(.ac_n[as.character(lev)]); if (length(.nn) != 1L || !is.finite(.nn)) .nn <- 1
         .mm <- stats::weighted.mean(pe_clamped[idx], w = benchmark_df[idx, framework$pop_weights])
-        .t0 <- min(max(target, 0), 1); target <- (.nn * .t0 + 4 * .mm) / (.nn + 4)
-        if (isTRUE(.cache$record_boundary)) .cache$boundary <- rbind(.cache$boundary, data.frame(group = as.character(lev), target = .t0, n = .nn, model_mean = .mm,
-                                                                                 target_used = target, stringsAsFactors = FALSE))
+        .kk <- if (is.null(.bd_wt)) 4 else .bd_wt$k
+        .t0 <- min(max(target, 0), 1); target <- (.nn * .t0 + .kk * .mm) / (.nn + .kk)
+        if (isTRUE(.cache$record_boundary)) {
+          .row <- data.frame(group = as.character(lev), target = .t0, n = .nn, model_mean = .mm, model_weight = .kk, target_used = target, stringsAsFactors = FALSE)
+          if (!is.null(.bd_wt)) .row <- cbind(.row, phi = .bd_wt$phi, rho_raw = .bd_wt$rho_raw, rho = .bd_wt$rho)
+          .cache$boundary <- rbind(.cache$boundary, .row)
+        }
       } else if (!is.null(.ac_n) && (target <= eps || target >= 1 - eps) && !is.na(.ac_n[as.character(lev)]) && is.finite(.ac_n[as.character(lev)])) {
         .nn <- as.numeric(.ac_n[as.character(lev)]); target <- (.nn * min(max(target, 0), 1) + 2) / (.nn + 4)
       }
@@ -179,4 +195,32 @@ benchmark_xgb_level <- function (point_estim, framework, fixed, benchmark,
   }
   colnames(point_estim_bench)[1:2] <- c("Mean","Mean_bench")
   return(point_estim_bench)
+}
+
+# Weight of the model for benchmark targets of exactly 0 or 1 under bench_boundary = "estimated", in sample rows.
+# t: the targets of all benchmark groups; m: their population-weighted means of the estimates before benchmarking; n: effective
+# number of sample rows; phi: see .bench_boundary_phi(). Groups without a target or a sample row do not count.
+# The sampling variance of t is about phi m (1 - m) / n, and the variance of the model's error at group level is taken as
+# rho m (1 - m). rho is the mean squared gap between t and m net of the sampling variance (rho_raw, not below 0), pooled over the
+# groups and pulled to rho0 with the weight of S0 groups, because few groups say little about it and rho_raw is often 0.
+# The best linear combination of t and m then gives m the weight k = phi / rho against n for t.
+.bench_boundary_weight <- function(t, m, n, phi, rho0 = 0.05, S0 = 10) {
+  ok <- is.finite(t) & is.finite(m) & is.finite(n); t <- t[ok]; m <- m[ok]; n <- n[ok]
+  q <- m * (1 - m); S <- length(t)
+  rho_raw <- if (S) max(0, sum((t - m)^2 - phi * q / n) / sum(q)) else 0
+  rho <- (S * rho_raw + S0 * rho0) / (S + S0)
+  list(k = phi / rho, phi = phi, rho_raw = rho_raw, rho = rho)
+}
+
+# Variance of a sample row's outcome within a benchmark group as a share of its upper bound p (1 - p), pooled over the groups.
+# About 1 for a 0/1 outcome, lower for a poverty gap or for EA means. 1 when the sample does not give it.
+.bench_boundary_phi <- function(y, w, g) {
+  if (is.null(w)) w <- rep(1, length(y))
+  ok <- is.finite(y) & is.finite(w) & w > 0 & !is.na(g)
+  v <- vapply(split(which(ok), as.character(g[ok])), function(i) {
+    p <- stats::weighted.mean(y[i], w[i]); n <- sum(w[i])^2 / sum(w[i]^2)
+    c(if (n > 1 + 1e-8) stats::weighted.mean((y[i] - p)^2, w[i]) * n / (n - 1) else NA_real_, p * (1 - p))
+  }, numeric(2))
+  use <- is.finite(v[1, ]); phi <- min(1, sum(v[1, use]) / sum(v[2, use]))
+  if (is.finite(phi) && phi > 0) phi else 1
 }

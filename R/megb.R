@@ -85,14 +85,16 @@
 #'       \code{bench_target = "truth"} and \code{benchmark_target_draws}.}
 #'   }
 #' @param bench_target_dist the distribution of the target error under \code{bench_target = "truth"},
-#'   \code{"normal"} (default) or \code{"beta"}. With \code{"normal"} a replicate's target can fall at or
+#'   \code{"beta"} (default since 23 Dec 2026) or \code{"normal"}. With \code{"normal"} a replicate's target can fall at or
 #'   below 0, or at or above 1. Under \code{benchmark_type = "logit_raking"} such a target is replaced by
 #'   \eqn{(n p + 2) / (n + 4)}, where p is the target moved to 0 or 1 and n the effective number of sample
 #'   rows of the benchmark group. That can be far from the target, for example when the outcome is a poverty
 #'   gap with a small mean. \code{"beta"} draws the target from a beta distribution whose mean is the simulated
 #'   truth of the group and whose standard deviation is \eqn{SE_g}, so every target lies strictly
 #'   between 0 and 1 and the replacement never applies in the bootstrap. It assumes only that the outcome lies in
-#'   [0, 1], not that it is binary, and stops otherwise. It uses the same random numbers as
+#'   [0, 1], not that it is binary. Where it does not apply, because the outcome or a benchmark target has values
+#'   outside [0, 1] or the bootstrap draws no targets, the default falls back to \code{"normal"}, and an explicit
+#'   \code{"beta"} stops. It uses the same random numbers as
 #'   \code{"normal"}, and away from the bounds the two give nearly the same targets. Where \eqn{SE_g} exceeds
 #'   about the distance from the truth to the nearer bound, the standard deviation is reduced to about that
 #'   distance. A simulated truth outside (0, 1) is first moved to 1e-6 or 1 - 1e-6. The point estimate does
@@ -300,8 +302,15 @@
 #'   instead, \eqn{(n p + 4 m) / (n + 4)}, where m is the population-weighted mean of the estimates before
 #'   benchmarking. The result lies between the target and the model, whatever the type of outcome in [0, 1]. Both
 #'   act on the point estimate and on every bootstrap replicate whose target is on the boundary. Other targets are not
-#'   affected. With \code{"model"} the result also holds \code{bench_boundary} and, when some target is exactly 0 or 1,
-#'   the table \code{bench_boundary_targets} with the target, n, m and the target used per group.
+#'   affected. \code{"estimated"} is the rule of \code{"model"} with an estimated weight k instead of 4,
+#'   \eqn{(n p + k m) / (n + k)}. The weight is \eqn{k = \phi / \rho}. \eqn{\phi} is the variance of a sample row's
+#'   outcome within the groups as a share of \eqn{p (1 - p)}, at most 1. \eqn{\rho} measures how far the model misses
+#'   the groups' targets beyond their sampling error, as a share of \eqn{m (1 - m)}. It is pooled over all groups and
+#'   pulled to 0.05 with the weight of 10 groups, because few groups say little about it. The better the model fits the
+#'   groups' targets, the more weight it gets. The result with \code{"model"} or \code{"estimated"} also holds
+#'   \code{bench_boundary} and, when some target is exactly 0 or 1, the table \code{bench_boundary_targets} with the
+#'   target, n, m, the weight of the model and the target used per group. With \code{"estimated"} the table also has
+#'   \eqn{\phi} and \eqn{\rho}, and \code{rho_raw}, the value of \eqn{\rho} before it is pulled to 0.05.
 #' @param arcsin_backtransform one of \code{"exact"} (default) or \code{"plain"}; used only with
 #'   \code{transformation = "arcsin"}. \code{"exact"} back-transforms each census cell with the exact
 #'   mean of \eqn{\sin^2} under normal error, \eqn{1/2 - 1/2 \cos(2\mu) e^{-2v}}, where \eqn{v} is
@@ -690,7 +699,7 @@ megb <- function(fixed,
                  ci_type          = NULL,
                  bootstrap_refit  = c("leaves_only", "full", "lmm_only"),
                  bench_target     = c("truth", "fixed"),
-                 bench_target_dist = c("normal", "beta"),
+                 bench_target_dist = c("beta", "normal"),
                  B                = 100,
                  bootstrap_cores  = 0,
                  conf_level       = 0.95,
@@ -716,7 +725,7 @@ megb <- function(fixed,
                  perturb_benchmark = FALSE,
                  benchmark_target_se = NULL,
                  allow_zero_benchmark_se = FALSE,
-                 bench_boundary   = c("agresti_coull", "model"),
+                 bench_boundary   = c("agresti_coull", "model", "estimated"),
                  arcsin_backtransform = c("exact", "plain"),
                  errors           = c("empirical", "normal"),
                  boot_area_var = c("centred", "centred_mm"),
@@ -1147,7 +1156,7 @@ megb <- function(fixed,
   # ── 6b. Benchmarking of point estimates ───────────────────────────────────────
   ind_bench <- NULL
   if (!is.null(benchmark)) {
-    .bd_env <- if (bench_boundary == "model") list2env(list(record_boundary = TRUE), parent = emptyenv())   # collects the groups with a target of exactly 0 or 1
+    .bd_env <- if (bench_boundary != "agresti_coull") list2env(list(record_boundary = TRUE), parent = emptyenv())   # collects the groups with a target of exactly 0 or 1
     bench_vals <- add_benchmark_megb(
       x               = ind$Mean,
       domain_labels   = ind$Domain,
@@ -1824,8 +1833,8 @@ megb <- function(fixed,
   result$errors <- attr(point_bt, "errors")
   result$clip_units <- clip_bounds
   result$clip <- clip_info
-  if (!is.null(benchmark) && bench_boundary == "model") {
-    result$bench_boundary <- "model"
+  if (!is.null(benchmark) && bench_boundary != "agresti_coull") {
+    result$bench_boundary <- bench_boundary
     result$bench_boundary_targets <- .bd_env$boundary   # NULL when no target is exactly 0 or 1
   }
   if (isTRUE(mse)) {

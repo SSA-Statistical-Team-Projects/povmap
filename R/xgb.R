@@ -358,8 +358,15 @@ ht_var_weighted_mean <- function(y, w, g) {
 #'   instead, \eqn{(n p + 4 m) / (n + 4)}, where m is the population-weighted mean of the estimates before
 #'   benchmarking. The result lies between the target and the model, whatever the type of outcome in [0, 1]. Both
 #'   act on the point estimate and on every bootstrap replicate whose target is on the boundary. Other targets are not
-#'   affected. With \code{"model"} the result also holds \code{bench_boundary} and, when some target is exactly 0 or 1,
-#'   the table \code{bench_boundary_targets} with the target, n, m and the target used per group.
+#'   affected. \code{"estimated"} is the rule of \code{"model"} with an estimated weight k instead of 4,
+#'   \eqn{(n p + k m) / (n + k)}. The weight is \eqn{k = \phi / \rho}. \eqn{\phi} is the variance of a sample row's
+#'   outcome within the groups as a share of \eqn{p (1 - p)}, at most 1. \eqn{\rho} measures how far the model misses
+#'   the groups' targets beyond their sampling error, as a share of \eqn{m (1 - m)}. It is pooled over all groups and
+#'   pulled to 0.05 with the weight of 10 groups, because few groups say little about it. The better the model fits the
+#'   groups' targets, the more weight it gets. The result with \code{"model"} or \code{"estimated"} also holds
+#'   \code{bench_boundary} and, when some target is exactly 0 or 1, the table \code{bench_boundary_targets} with the
+#'   target, n, m, the weight of the model and the target used per group. With \code{"estimated"} the table also has
+#'   \eqn{\phi} and \eqn{\rho}, and \code{rho_raw}, the value of \eqn{\rho} before it is pulled to 0.05.
 #' @param allow_zero_benchmark_se logical. A direct estimate at the boundary of
 #'   its range (a proportion of exactly 0 or 1, an all-identical sample) has a
 #'   design-based standard error of exactly zero. With
@@ -827,7 +834,7 @@ xgb <- function(fixed,
                 perturb_benchmark = FALSE,
                 benchmark_target_se = NULL,
                 allow_zero_benchmark_se = FALSE,
-                bench_boundary = c("agresti_coull", "model"),
+                bench_boundary = c("agresti_coull", "model", "estimated"),
                 verbose = FALSE,
                 configs = NULL,
                 config_seed = NULL,
@@ -1197,7 +1204,7 @@ xgb <- function(fixed,
     # Benchmark the PER-CELL-order point (hat_pc) so the benchmarked point sits on
     # the same per-cell back-transform order as sim_truth. The non-benchmarked
     # point (domains_pred$hat, aggregate order) is left untouched.
-    .bd_env <- if (bench_boundary == "model") list2env(list(record_boundary = TRUE), parent = emptyenv())   # collects the groups with a target of exactly 0 or 1
+    .bd_env <- if (bench_boundary != "agresti_coull") list2env(list(record_boundary = TRUE), parent = emptyenv())   # collects the groups with a target of exactly 0 or 1
     domains_pred$hat_bench <- add_benchmark(x=domains_pred$hat_pc,benchmark_level=benchmark_level,
                                             fwk=fwk,fixed=fixed,benchmark=benchmark,benchmark_type=benchmark_type,
                                             domains=domains_pred$domains, .cache = .bd_env, boundary = bench_boundary)
@@ -2077,8 +2084,8 @@ xgb <- function(fixed,
     .clip_message("xgb", info$areas, area_clip)
   }
 
-  if (!is.null(benchmark) && bench_boundary == "model") {
-    result$bench_boundary <- "model"
+  if (!is.null(benchmark) && bench_boundary != "agresti_coull") {
+    result$bench_boundary <- bench_boundary
     result$bench_boundary_targets <- .bd_env$boundary   # NULL when no target is exactly 0 or 1
   }
 

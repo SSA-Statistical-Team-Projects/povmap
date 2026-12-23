@@ -47,7 +47,7 @@ xgb(
   perturb_benchmark = FALSE,
   benchmark_target_se = NULL,
   allow_zero_benchmark_se = FALSE,
-  bench_boundary = c("agresti_coull", "model"),
+  bench_boundary = c("agresti_coull", "model", "estimated"),
   verbose = FALSE,
   configs = NULL,
   config_seed = NULL,
@@ -271,8 +271,15 @@ outcome and for a poverty gap. \code{"model"} pools it with the group's own mode
 instead, \eqn{(n p + 4 m) / (n + 4)}, where m is the population-weighted mean of the estimates before
 benchmarking. The result lies between the target and the model, whatever the type of outcome in [0, 1]. Both
 act on the point estimate and on every bootstrap replicate whose target is on the boundary. Other targets are not
-affected. With \code{"model"} the result also holds \code{bench_boundary} and, when some target is exactly 0 or 1,
-the table \code{bench_boundary_targets} with the target, n, m and the target used per group.}
+affected. \code{"estimated"} is the rule of \code{"model"} with an estimated weight k instead of 4,
+\eqn{(n p + k m) / (n + k)}. The weight is \eqn{k = \phi / \rho}. \eqn{\phi} is the variance of a sample row's
+outcome within the groups as a share of \eqn{p (1 - p)}, at most 1. \eqn{\rho} measures how far the model misses
+the groups' targets beyond their sampling error, as a share of \eqn{m (1 - m)}. It is pooled over all groups and
+pulled to 0.05 with the weight of 10 groups, because few groups say little about it. The better the model fits the
+groups' targets, the more weight it gets. The result with \code{"model"} or \code{"estimated"} also holds
+\code{bench_boundary} and, when some target is exactly 0 or 1, the table \code{bench_boundary_targets} with the
+target, n, m, the weight of the model and the target used per group. With \code{"estimated"} the table also has
+\eqn{\phi} and \eqn{\rho}, and \code{rho_raw}, the value of \eqn{\rho} before it is pulled to 0.05.}
 
 \item{allow_zero_benchmark_se}{logical. A direct estimate at the boundary of
 its range (a proportion of exactly 0 or 1, an all-identical sample) has a

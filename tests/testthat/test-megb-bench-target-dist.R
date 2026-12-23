@@ -65,8 +65,9 @@ gap_run <- function(...) {
 }
 
 test_that("megb: beta keeps the point estimate, avoids the boundary replacement and lowers the benchmarked MSE of a gap", {
-  n <- gap_run(); n2 <- gap_run(bench_target_dist = "normal"); b <- gap_run(bench_target_dist = "beta")
-  expect_identical(n$ind, n2$ind); expect_identical(n$var_bench, n2$var_bench); expect_identical(n$CI, n2$CI); expect_null(n$bench_target_check)
+  n <- gap_run(bench_target_dist = "normal"); b <- gap_run(bench_target_dist = "beta"); b2 <- gap_run()   # beta is the default
+  expect_identical(b$ind, b2$ind); expect_identical(b$var_bench, b2$var_bench); expect_identical(b$CI, b2$CI)
+  expect_null(n$bench_target_check); expect_null(n$bench_target_dist)
   expect_identical(b$ind, n$ind)
   ck <- b$bench_target_check
   expect_identical(ck$group, c("A", "B", "C")); expect_true(any(ck$normal_below_0 > 0)); expect_true(all(ck$normal_above_1 == 0))
@@ -75,7 +76,7 @@ test_that("megb: beta keeps the point estimate, avoids the boundary replacement 
   # with no boundary replacement available at all, the beta fit is the same: the rule never applied
   withr::with_options(list(povmap.bench_boundary_ac = FALSE), b0 <- gap_run(bench_target_dist = "beta"))
   expect_identical(b0$var_bench, b$var_bench)
-  expect_false(identical(withr::with_options(list(povmap.bench_boundary_ac = FALSE), gap_run())$var_bench, n$var_bench))
+  expect_false(identical(withr::with_options(list(povmap.bench_boundary_ac = FALSE), gap_run(bench_target_dist = "normal"))$var_bench, n$var_bench))
   expect_lt(mean(b$var_bench$Mean), mean(n$var_bench$Mean))
 })
 
@@ -84,4 +85,12 @@ test_that("megb: an explicit beta stops where it does not apply", {
   expect_error(megb_bench_run(megb_bench_cfgs$no_ratio, bench_target = "truth", benchmark_target_se = c(A = .1, B = .1, C = .1),
                               bench_target_dist = "beta"), "outside \\[0, 1\\]")
   expect_error(gap_run(bench_target_dist = "gamma"), "should be one of")
+})
+
+test_that("megb: the default beta falls back to normal draws where it does not apply", {
+  f <- function(...) megb_bench_run(megb_bench_cfgs$no_ratio, bench_target = "truth", benchmark_target_se = c(A = .1, B = .1, C = .1), ...)
+  a <- f(); n <- f(bench_target_dist = "normal")   # the outcome has values outside [0, 1]
+  expect_null(a$bench_target_dist); expect_identical(a$var_bench, n$var_bench); expect_identical(a$CI, n$CI)
+  x <- gap_run(bench_target = "fixed"); expect_null(x$bench_target_dist)
+  expect_no_error(gap_run(mse = FALSE))
 })
