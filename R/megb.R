@@ -309,6 +309,22 @@
 #'   has not yet been checked against a known truth. The estimates and \code{var} do not
 #'   change. The bounded transformations already clamp their intervals, and the option
 #'   has no effect for them.
+#' @param boot_var_model how the bootstrap's variances vary across areas and EAs, one of \code{"constant"}
+#'   (default) or \code{"predicted"}. It changes the uncertainty only, never the point estimates.
+#'   \code{"constant"} gives every area effect one variance and every EA error one variance.
+#'   \code{"predicted"} lets both follow the predicted level. The spread of a rate is smaller near 0
+#'   and 1, and the spread of an income grows with its level, so one common variance makes the MSE too
+#'   large where the prediction is low and too small where it is high. The variances are
+#'   \eqn{\sigma_u^2 H_d^b} for area effects and \eqn{\sigma_a^2 h_j^b} for EA errors. Here \eqn{h} is
+#'   \eqn{f(1 - f)} of the booster prediction \eqn{f} when every sample value lies in [0, 1], and
+#'   \eqn{f} itself when every value is at least 0, divided by its sample mean, and \eqn{H_d} is its
+#'   population mean in the area. The sampling noise \code{ea_noise_var} follows the same form, with its
+#'   overall level kept. One exponent \eqn{b} between 0 and 2 is estimated with \eqn{\sigma_a^2} by
+#'   maximum likelihood and reported in \code{boot_diag$boot_area_var$ea_term$var_exponent}. Give
+#'   \code{ea_noise_var} as a pooled variance divided by the EA's number of sampled households, not as
+#'   each EA's own variance, which is zero in every EA without cases and biases \eqn{\sigma_a^2}. Needs
+#'   \code{boot_truth = "ea"}, \code{ea_noise_var}, \code{transformation = "no"},
+#'   \code{uncertainty = "bootstrap"} and an outcome without negative values.
 #' @param boot_synthetic logical, default \code{FALSE}. \code{TRUE} (needs \code{mse = TRUE} and \code{bootstrap_refit = "leaves_only"}) adds
 #'   \code{boot_diag$synthetic}: the point fit's cross-fitted synthetic area prediction (booster part only, no area effect, the normal back-transformation of an
 #'   unsampled area, unbenchmarked, on the reporting scale; with \code{errors = "empirical"} the estimate of an unsampled area uses the smearing
@@ -695,6 +711,7 @@ megb <- function(fixed,
                  ea_var           = NULL,
                  ea_size          = NULL,
                  ea_count         = NULL,
+                 boot_var_model   = c("constant", "predicted"),
                  boot_synthetic = FALSE,
                  ci_scale = c("original", "truncated", "logit"),
                  tune             = getOption("megb.tune", TRUE),
@@ -743,6 +760,15 @@ megb <- function(fixed,
   boot_area_var   <- match.arg(boot_area_var)
   boot_truth      <- match.arg(boot_truth)
   .megb_check_ea_args(ea_noise_var, ea_id, ea_var, smp_data, pop_data, ea_size, ea_count)
+  boot_var_model  <- match.arg(boot_var_model)
+  if (boot_var_model == "predicted" && isTRUE(mse)) {
+    if (is.null(ea_noise_var) || !is.null(ea_var) || boot_truth != "ea")
+      stop("boot_var_model = \"predicted\" estimates the variances itself. It needs boot_truth = \"ea\" and ea_noise_var, without ea_var.")
+    if (!identical(transformation, "no"))
+      stop("boot_var_model = \"predicted\" needs transformation = \"no\".")
+    if (identical(match.arg(uncertainty), "simulation"))
+      stop("boot_var_model = \"predicted\" is for uncertainty = \"bootstrap\".")
+  }
   # boot_truth = "ea" (the default) needs the sampling noise of each sample row, or sigma_a^2 itself. Without
   # either, the EA-level variance cannot be told apart from that noise, so the bootstrap stays as before.
   if (boot_truth == "ea" && isTRUE(mse) && is.null(ea_noise_var) && is.null(ea_var)) {
@@ -1392,6 +1418,7 @@ megb <- function(fixed,
       bench_star             = bench_star,
       boot_area_var          = boot_area_var,
       boot_truth             = boot_truth,
+      boot_var_model         = boot_var_model,
       ea_var                 = ea_var,
       boot_synthetic         = boot_synthetic,
       em_stop                = em_stop,
