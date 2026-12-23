@@ -2,8 +2,20 @@
 # ebp function.
 
 
+# The sample may contain only domains that are in the population. Run on the data the model uses, after rows with
+# missing values are dropped.
+ebp_check_domains <- function(pop_data, pop_domains, smp_data, smp_domains) {
+  out <- setdiff(unique(as.character(smp_data[[smp_domains]])), unique(as.character(pop_data[[pop_domains]])))
+  if (length(out)) {
+    stop(strwrap(prefix = " ", initial = "",
+                 paste0("The sample data contains domains that are not contained in the population data (after rows
+                 with missing values are removed): ", paste(utils::head(out, 5), collapse = ", "),
+                        if (length(out) > 5) ", ..." else "", ".")), call. = FALSE)
+  }
+}
+
 # Function called in ebp
-ebp_check1 <- function(fixed, pop_data, pop_domains, smp_data, smp_domains, L,transformation) {
+ebp_check1 <- function(fixed, pop_data, pop_domains, smp_data, smp_domains, L,transformation, na.rm = FALSE) {
   if (is.null(fixed) || !inherits(fixed, "formula")) {
     stop("Fixed must be a formula object. See also help(ebp).")
   }
@@ -39,7 +51,9 @@ ebp_check1 <- function(fixed, pop_data, pop_domains, smp_data, smp_domains, L,tr
                  must be at least 0. See also help(ebp)."))
   }
 
-  if (!all(unique(as.character(smp_data[[smp_domains]])) %in%
+  ## With na.rm = TRUE the rows with missing values are dropped first, and framework_ebp() runs this check on the rows
+  ## that remain (ebp_check_domains()), so a sample row that na.rm drops anyway does not stop the call here.
+  if (!isTRUE(na.rm) && !all(unique(as.character(smp_data[[smp_domains]])) %in%
     unique(as.character(pop_data[[pop_domains]])))) {
     stop(strwrap(prefix = " ", initial = "",
                 "The sample data contains domains that are not contained in the
@@ -535,11 +549,22 @@ fw_check1 <- function(pop_data, mod_vars, pop_domains, pop_subdomains=pop_subdom
     }
   }
   if (is.character(pop_weights)) {
-    if (!all(pop_data[[pop_weights]] > 0)) {
+    ## Zero weights are allowed: such a household is simulated like any other but does not count in the indicators.
+    ## This is how an aggregation over a subset of the census (for example households with observed income) is set
+    ## up without changing the census, and so without changing the random draws.
+    if (!all(pop_data[[pop_weights]] >= 0, na.rm = TRUE)) {
       stop(strwrap(prefix = " ", initial = "",
-                   paste0("Negative or zero weights are included in ",
-                          pop_weights, " Please remove obersvations with weight
-                          values less than or equal to zero.")))
+                   paste0("Negative weights are included in ",
+                          pop_weights, ". Please remove observations with weight
+                          values less than zero.")))
+    }
+    if (all(pop_data[[pop_weights]] == 0, na.rm = TRUE)) {
+      stop(paste0("All weights in ", pop_weights, " are zero."))
+    }
+    wsum <- tapply(pop_data[[pop_weights]], pop_data[[pop_domains]], sum, na.rm = TRUE)
+    if (any(wsum == 0, na.rm = TRUE)) {
+      warning(sum(wsum == 0, na.rm = TRUE), " domain(s) have only zero weights in ", pop_weights,
+              ". Their indicators are not defined and are returned as NaN.", call. = FALSE)
     }
   }
 

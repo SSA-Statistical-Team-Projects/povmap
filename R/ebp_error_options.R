@@ -5,12 +5,21 @@
 ##
 ##   household_errors          "normal" or "empirical". Empirical errors are drawn from the GLS residuals, centered
 ##                              within area and rescaled to Henderson's sigma_e2.
+##   household_error_draws     "equal" (default) or "weighted". The probabilities with which the empirical pool is
+##                              drawn. The pool is centered and rescaled with the same probabilities, so that the
+##                              errors actually drawn have mean zero and variance sigma_e2. "equal" draws each sampled
+##                              household with equal probability and centers on unweighted area means, as Stata sae
+##                              and the paper's semi-parametric estimator (ell_core_e7.R) do. "weighted" draws in
+##                              proportion to the fitted survey weights and centers on weighted area means.
 ##   area_effects              "normal" or "mixture". The mixture (ebp_mixture.R) is fitted to the area-mean residuals
 ##                              with each area's sampling noise treated as known, constrained to mean zero and total
 ##                              variance sigma_u2. A fit that selects one component is the normal model, drawn exactly
 ##                              as the normal model is drawn.
 ##   draw_coefficients         TRUE draws beta from N(beta hat, gls_vcov) in every Monte Carlo population, and
 ##                              recomputes the in-sample area effects from the drawn beta.
+##   insample_area_effects     "recompute" (default) or "hold". Under "hold" a coefficient draw shifts only X beta
+##                              and the in-sample area-effect means stay at their fitted values, as in the paper's
+##                              ELL arm (ell_core.R) and semi-parametric arm (ell_core_e7.R).
 ##   draw_variance_components  TRUE draws sigma_e2 and sigma_u2 in every Monte Carlo population from their sampling
 ##                              distribution under the fitted model. A new sample outcome is generated on the sample's
 ##                              own X, weights and areas, under the error options set, and Henderson III is refitted.
@@ -22,7 +31,9 @@
 # Argument checks. Returns the resolved options, with active = TRUE when any of them departs from the default path.
 ebp_error_options <- function(household_errors = "normal", area_effects = "normal", max_components = 2L,
                               draw_coefficients = NULL, draw_variance_components = FALSE,
-                              uncertainty = "bootstrap", weights_type = NULL, L = 50, MSE = FALSE,
+                              uncertainty = "bootstrap", insample_area_effects = "recompute",
+                              household_error_draws = "equal",
+                              weights_type = NULL, L = 50, MSE = FALSE,
                               boot_type = "parametric", smp_subdomains = NULL, pop_subdomains = NULL,
                               MSE_pop_weights = NULL, data.table = FALSE, benchmark = NULL) {
   one_of <- function(x, name, values) {
@@ -33,6 +44,8 @@ ebp_error_options <- function(household_errors = "normal", area_effects = "norma
   one_of(household_errors, "household_errors", c("normal", "empirical"))
   one_of(area_effects, "area_effects", c("normal", "mixture"))
   one_of(uncertainty, "uncertainty", c("bootstrap", "simulation"))
+  one_of(insample_area_effects, "insample_area_effects", c("recompute", "hold"))
+  one_of(household_error_draws, "household_error_draws", c("equal", "weighted"))
   if (!(is.numeric(max_components) && length(max_components) == 1L && max_components %in% 1:4)) {
     stop("max_components must be a whole number from 1 to 4.", call. = FALSE)
   }
@@ -72,14 +85,18 @@ ebp_error_options <- function(household_errors = "normal", area_effects = "norma
   }
   list(household_errors = household_errors, area_effects = area_effects,
        max_components = as.integer(max_components), draw_coefficients = draw_coefficients,
-       draw_variance_components = draw_variance_components, uncertainty = uncertainty, active = active)
+       draw_variance_components = draw_variance_components, uncertainty = uncertainty,
+       insample_area_effects = insample_area_effects, household_error_draws = household_error_draws,
+       active = active)
 }
 
 ebp_opts_active <- function(framework) isTRUE(framework$ebp_opts$active)
 
 # Everything the options need from the sample, computed once per fit. Stored in model_par$ebp_aux.
-#   pool    household residuals y - X beta, centered within area by the weighted area mean, rescaled so their
-#           weighted variance is sigma_e2. Every weighted area mean of the pool is zero.
+#   pool    household residuals y - X beta, centered within area and rescaled so that their variance is sigma_e2,
+#           both under the probabilities the pool is drawn with (household_error_draws). Under "equal" every
+#           unweighted area mean of the pool is zero, and under "weighted" every weighted area mean.
+#   pool_prob  NULL under "equal" draws. Under "weighted" the draw probabilities, the fitted weights over their sum.
 #   y, X, w, idx, gamma, vcov_chol   what a coefficient draw needs to recompute the in-sample area effects.
 ebp_opts_aux <- function(framework, fixed, transformation_par, model_par) {
   d <- transformation_par$transformed_data
@@ -106,12 +123,18 @@ ebp_opts_aux <- function(framework, fixed, transformation_par, model_par) {
   }
 
   if (identical(framework$ebp_opts$household_errors, "empirical")) {
+    ## Centering and rescaling use the probabilities of the draws. With equal-probability draws and weighted
+    ## centering (povmap 1.0.8.9021 and earlier) the drawn errors did not have mean zero, which shifted every
+    ## simulated income and biased poverty rates (about -1 point in the paper's MEX2020 cell).
+    weighted <- identical(framework$ebp_opts$household_error_draws, "weighted")
+    cw <- if (weighted) w else rep(1, length(y))
     res <- as.numeric(y - X %*% model_par$betas)
     pool <- numeric(length(res))
-    for (ix in idx) pool[ix] <- res[ix] - sum(w[ix] * res[ix]) / sum(w[ix])
-    v <- sum(w * pool^2) / sum(w)
+    for (ix in idx) pool[ix] <- res[ix] - sum(cw[ix] * res[ix]) / sum(cw[ix])
+    v <- sum(cw * pool^2) / sum(cw)
     if (!(v > 0)) stop("household_errors = \"empirical\": the within-area residuals are all zero.", call. = FALSE)
     aux$pool <- pool * sqrt(model_par$sigmae2est / v)
+    aux$pool_prob <- if (weighted) w / sum(w) else NULL
   }
   if (isTRUE(framework$ebp_opts$draw_coefficients)) {
     V <- model_par$gls_vcov
@@ -134,13 +157,11 @@ ebp_draw_beta <- function(model_par) {
 
 # gen_model for coefficients beta and the variance components in model_par: the in-sample area effects
 # gamma times the area-mean residual, mu, and sigmav2est = sigma_u2 (1 - gamma).
+# Under insample_area_effects = "hold" the in-sample area-effect means stay at their fitted values (those in the
+# gen_model passed in) and mu is shifted by X_pop (beta - beta hat) only, exactly as ell_core.R does. With the
+# variance components held too, sigmav2est also stays at its fitted value.
 ebp_update_gen_model <- function(framework, model_par, gen_model, beta, fixed) {
   aux <- model_par$ebp_aux
-  res <- as.numeric(aux$y - aux$X %*% beta)
-  rbar <- area_wmean(res, aux$w, aux$idx)
-  re_smp <- aux$gamma * rbar
-  re_full <- numeric(length(framework$dist_obs_dom))
-  re_full[framework$dist_obs_dom] <- re_smp
   X_pop <- framework$X_pop_cache
   if (is.null(X_pop)) {
     ## Built as gen_model() builds it when the cache is off.
@@ -148,6 +169,21 @@ ebp_update_gen_model <- function(framework, model_par, gen_model, beta, fixed) {
     pd[[paste0(fixed[2])]] <- seq_len(nrow(pd))
     X_pop <- model.matrix(fixed, pd)
   }
+  if (identical(framework$ebp_opts$insample_area_effects, "hold")) {
+    beta_hat <- as.numeric(gen_model$betas)
+    gen_model$mu <- gen_model$mu + X_pop %*% (beta - beta_hat)
+    gen_model$mu_fixed <- X_pop %*% beta
+    gen_model$betas <- beta
+    if (isTRUE(framework$ebp_opts$draw_variance_components)) {
+      gen_model$sigmav2est <- model_par$sigmau2est * (1 - aux$gamma)
+    }
+    return(gen_model)
+  }
+  res <- as.numeric(aux$y - aux$X %*% beta)
+  rbar <- area_wmean(res, aux$w, aux$idx)
+  re_smp <- aux$gamma * rbar
+  re_full <- numeric(length(framework$dist_obs_dom))
+  re_full[framework$dist_obs_dom] <- re_smp
   gen_model$betas <- beta
   gen_model$rand_eff <- re_full
   gen_model$rbar_smp <- rbar
@@ -204,8 +240,7 @@ errors_gen_opts <- function(framework, model_par, gen_model) {
     ## ebp(ea_noise_var) with uncertainty = "simulation": census EA errors with sigma_a^2 only (R/ebp_ea_term.R).
     .ebp_ea_census_errors(ea, scale = if (ea$sigmae2_fit > 0) model_par$sigmae2est / ea$sigmae2_fit else 1)
   } else if (identical(framework$ebp_opts$household_errors, "empirical")) {
-    pool <- model_par$ebp_aux$pool
-    pool[sample.int(length(pool), framework$N_pop, replace = TRUE)]
+    NULL   # drawn after the area effects, below
   } else {
     rnorm(framework$N_pop, 0, sqrt(model_par$sigmae2est))
   }
@@ -227,7 +262,17 @@ errors_gen_opts <- function(framework, model_par, gen_model) {
   vu[framework$obs_dom] <- rep(rnorm(rep(1, framework$N_dom_smp), 0, sqrt(gen_model$sigmav2est)),
                                framework$n_pop[framework$dist_obs_dom])
   }
+  ## Empirical household errors are drawn after the area effects. ell_core_e7.R (the paper's semi-parametric loop)
+  ## draws in this order, after N_pop normals that it discards. Its results are reproduced draw for draw when those
+  ## normals are drawn before this function runs (tests/testthat/test_ebp_error_options.R).
+  if (is.null(epsilon)) epsilon <- ebp_pool_draw(model_par$ebp_aux, framework$N_pop)
   list(epsilon = epsilon, vu = vu, eta = NULL)
+}
+
+# n draws from the empirical pool, with replacement, with the probabilities the pool was centered and rescaled under.
+ebp_pool_draw <- function(aux, n) {
+  pool <- aux$pool
+  pool[sample.int(length(pool), n, replace = TRUE, prob = aux$pool_prob)]
 }
 
 # Weighted mean of x within each area of idx.
@@ -244,8 +289,7 @@ ebp_superpop_area_effects <- function(framework, model_par) {
 # Household errors for a bootstrap superpopulation or bootstrap sample of size n, under the options.
 ebp_unit_errors <- function(framework, model_par, n) {
   if (identical(framework$ebp_opts$household_errors, "empirical")) {
-    pool <- model_par$ebp_aux$pool
-    pool[sample.int(length(pool), n, replace = TRUE)]
+    ebp_pool_draw(model_par$ebp_aux, n)
   } else {
     rnorm(n, 0, sqrt(model_par$sigmae2est))
   }

@@ -1706,6 +1706,11 @@ megb <- function(fixed,
   }
 
   ci_df <- clip_ci(ci_df)
+  ci_bench_df <- clip_ci(ci_bench_df)   # the same bounds, also returned on their own as CI_bench
+  # predict_sampled = "crossfit": the estimates of the crossfit table are reported estimates too
+  if (!is.null(area_clip) && !is.null(crossfit_out$ind))
+    for (cl in intersect(c("Mean", "Mean_full", "Mean_crossfit", "Mean_foldmean"), names(crossfit_out$ind)))
+      crossfit_out$ind[[cl]] <- .clip_values(crossfit_out$ind[[cl]], area_clip)
 
   # ── 9b'. Out-of-range warning ─────────────────────────────────────────────────
   # Under transformation "no", an outcome that lies in [0, 1] is treated as a proportion. Estimates outside [0, 1]

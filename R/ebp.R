@@ -106,7 +106,10 @@
 #' @param pop_weights a character string containing the name of a variable that
 #' indicates population weights in the populatation data. If a character string
 #' is provided weighted indicators are estimated using population weights.
-#' The variable has to be numeric. Defaults to \code{NULL}.
+#' The variable has to be numeric and non-negative. A household with weight zero is
+#' simulated like any other but does not count in the indicators, so an indicator can
+#' be restricted to a subset of the census without changing the random draws.
+#' Defaults to \code{NULL}.
 #' @param MSE_pop_weights a character string containing the name of a variable 
 #' that indicates population weights to be used for MSE estimation. When constructing 
 #' the super-population in the parametric bootstrap. This option is useful when 
@@ -207,9 +210,20 @@
 #' either way. Refused with any other \code{weights_type}.
 #' @param household_errors a character string, \code{"normal"} or \code{"empirical"}.
 #' Empirical household errors are drawn from the GLS residuals, centered within each
-#' area by the weighted area mean and rescaled to the Henderson III unit variance.
+#' area and rescaled to the Henderson III unit variance, both under the draw
+#' probabilities set by \code{household_error_draws}.
 #' Defaults to \code{"normal"}. Options other than the defaults need
 #' \code{weights_type = "gls"}, a one-fold model and \code{L > 0}.
+#' @param household_error_draws a character string, \code{"equal"} or \code{"weighted"}.
+#' It sets the probabilities with which empirical household errors are drawn from the
+#' residual pool. The pool is centered within each area and rescaled to the unit variance
+#' under the same probabilities, so the drawn errors have mean zero and the Henderson III
+#' variance. With \code{"equal"} every sampled household is drawn with equal probability
+#' and the pool is centered on unweighted area means, as in Stata's \code{sae}. With
+#' \code{"weighted"} households are drawn in proportion to the survey weights used in the
+#' fit (rescaled to mean one within each area when \code{rescale_weights = TRUE}), and the
+#' pool is centered on weighted area means. It has an effect only when
+#' \code{household_errors = "empirical"}. Defaults to \code{"equal"}.
 #' @param area_effects a character string, \code{"normal"} or \code{"mixture"}.
 #' The mixture is fitted to the weighted area-mean residuals, with each area's
 #' sampling noise treated as known, and is constrained to mean zero and total
@@ -224,6 +238,13 @@
 #' \code{gls_vcov}, and the in-sample area effects are recomputed from the draw.
 #' The default \code{NULL} means \code{TRUE} when \code{uncertainty = "simulation"}
 #' and \code{FALSE} otherwise.
+#' @param insample_area_effects a character string, \code{"recompute"} or \code{"hold"}.
+#' It sets what a coefficient draw does to the area effects of sampled areas. With
+#' \code{"recompute"} they are recomputed from the drawn coefficients. With
+#' \code{"hold"} they stay at their fitted values and only the fixed part
+#' \eqn{X\beta} of the census predictions moves, as in the ELL method. It has an
+#' effect only when \code{draw_coefficients} is \code{TRUE}. Defaults to
+#' \code{"recompute"}.
 #' @param draw_variance_components a logical. If \code{TRUE}, each Monte Carlo
 #' population draws the variance components from their sampling distribution.
 #' A new outcome is generated on the sample under the fitted model and the error
@@ -451,11 +472,13 @@ ebp <- function(fixed,
                 gls_error_var = "henderson",
                 gls_negative_var = "truncate",
                 household_errors = "normal",
+                household_error_draws = "equal",
                 area_effects = "normal",
                 max_components = 2,
                 draw_coefficients = NULL,
                 draw_variance_components = FALSE,
                 uncertainty = "bootstrap",
+                insample_area_effects = "recompute",
                 data.table=FALSE,
                 indicators = NULL,
                 model_parameters = NULL,
@@ -467,7 +490,7 @@ ebp <- function(fixed,
    start.time <- Sys.time()
   ebp_check1(
     fixed = fixed, pop_data = pop_data, pop_domains = pop_domains,
-    smp_data = smp_data, smp_domains = smp_domains, L = L, transformation=transformation
+    smp_data = smp_data, smp_domains = smp_domains, L = L, transformation=transformation, na.rm = na.rm
   )
 
   ebp_check2(
@@ -506,6 +529,7 @@ ebp <- function(fixed,
     household_errors = household_errors, area_effects = area_effects,
     max_components = max_components, draw_coefficients = draw_coefficients,
     draw_variance_components = draw_variance_components, uncertainty = uncertainty,
+    insample_area_effects = insample_area_effects, household_error_draws = household_error_draws,
     weights_type = weights_type, L = L, MSE = MSE, boot_type = boot_type,
     smp_subdomains = smp_subdomains, pop_subdomains = pop_subdomains,
     MSE_pop_weights = MSE_pop_weights, data.table = data.table, benchmark = benchmark
@@ -727,7 +751,8 @@ ebp <- function(fixed,
       call = call,
       successful_bootstraps = NULL,
       error_options = ebp_opts[c("household_errors", "area_effects", "max_components",
-                                 "draw_coefficients", "draw_variance_components", "uncertainty")]
+                                 "draw_coefficients", "draw_variance_components", "uncertainty",
+                                 "insample_area_effects", "household_error_draws")]
     )
     if (!is.null(framework$ea_term))
       ebp_out$ea_term <- framework$ea_term[c("sigma_a2", "source", "sigma_u2_ea_fit", "n_ea_pop", "n_sampled_ea_matched")]
@@ -767,7 +792,8 @@ ebp <- function(fixed,
       call = call,
       successful_bootstraps = NULL,
       error_options = ebp_opts[c("household_errors", "area_effects", "max_components",
-                                 "draw_coefficients", "draw_variance_components", "uncertainty")]
+                                 "draw_coefficients", "draw_variance_components", "uncertainty",
+                                 "insample_area_effects", "household_error_draws")]
     )
   }
 
