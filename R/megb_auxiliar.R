@@ -163,8 +163,9 @@ data_info <- function(dom_name, pop, smp) {
 # population totals), plus that replicate's draw of the target error, clamped. tau_pc: D x B domain truths on the
 # original scale (rows in the order of `domains`); dom_group / dom_w: group and population total of each domain, named
 # by domain label; draws: B x G (columns named by group). Returns a G x B matrix (rows named by group); column b is
-# the target of replicate b.
-.megb_target_star <- function(tau_pc, domains, dom_group, dom_w, draws, lo = -Inf, hi = Inf) {
+# the target of replicate b. dist = "beta" (se: the G standard errors, named by group) turns the same draws into beta
+# draws inside (0, 1), see .megb_beta_target(), and lo and hi are not used.
+.megb_target_star <- function(tau_pc, domains, dom_group, dom_w, draws, lo = -Inf, hi = Inf, dist = "normal", se = NULL) {
   dom_chr <- as.character(domains)
   g_of <- as.character(dom_group[match(dom_chr, names(dom_group))])
   w <- as.numeric(dom_w[match(dom_chr, names(dom_w))])
@@ -175,7 +176,60 @@ data_info <- function(dom_name, pop, smp) {
     r <- which(g_of == groups[k])
     T0[k, ] <- colSums(tau_pc[r, , drop = FALSE] * w[r]) / sum(w[r])
   }
+  if (identical(dist, "beta")) return(.megb_beta_target(T0, t(draws), se[groups]))
   pmin(pmax(T0 + t(draws), lo), hi)
+}
+
+# Internal: bench_target_dist = "beta". Replicate targets inside (0, 1) for an outcome bounded by 0 and 1, binary or not.
+# m: G x B simulated group truths; draws: G x B draws from N(0, se^2); se: length G. Each target is the quantile of a beta
+# distribution with mean m and standard deviation se at the probability pnorm(draws / se), so no new random numbers are
+# used, and away from 0 and 1 the target is close to m + draws. Two cases have no such beta distribution, or only one with
+# its mass piled up at a bound. (1) When se is large relative to the distance of m to the nearer bound, the standard
+# deviation is reduced to the largest one whose beta density stays finite at that bound (smaller shape parameter 1, a
+# standard deviation of about that distance). The mean stays m. (2) A truth outside (0, 1), which transformation = "no"
+# can give, is moved to the nearest of eps and 1 - eps. The targets themselves are kept in [eps, 1 - eps], inside the
+# range where benchmark_xgb_level(benchmark_type = "logit_raking") applies its rule for targets on the boundary (1e-7).
+# Returns the targets, with attributes "reduced" and "outside", G x B logical matrices that mark cases (1) and (2).
+.megb_beta_target <- function(m, draws, se, eps = 1e-6) {
+  se <- matrix(as.numeric(se), nrow(m), ncol(m))
+  outside <- m <= 0 | m >= 1
+  mc <- pmin(pmax(m, eps), 1 - eps)
+  d  <- pmin(mc, 1 - mc)                          # distance to the nearer bound
+  vmax <- d^2 * (1 - d) / (1 + d)                 # variance of the beta with mean mc and smaller shape 1
+  reduced <- se^2 > vmax
+  k  <- mc * (1 - mc) / pmin(se^2, vmax) - 1      # sum of the two shapes
+  out <- mc
+  r <- which(se > 0)
+  out[r] <- stats::qbeta(stats::pnorm(draws[r] / se[r]), (mc * k)[r], ((1 - mc) * k)[r])
+  out[] <- pmin(pmax(out, eps), 1 - eps)
+  structure(out, reduced = reduced & !outside, outside = outside)
+}
+
+# Internal: megb()'s bench_target_dist. explicit: whether the user gave it. "beta" needs a drawn target
+# (bench_target = "truth" in the bootstrap) and an outcome and targets in [0, 1]. An explicit "beta" that does not
+# apply is an error. A "beta" that is only the default falls back to "normal", so the default can be changed in
+# megb()'s signature alone.
+.megb_resolve_target_dist <- function(dist, explicit, drawn, y = NULL, targets = NULL) {
+  if (dist != "beta") return("normal")
+  y <- y[is.finite(y)]; targets <- targets[is.finite(targets)]
+  why <- if (!drawn) "it needs a benchmark, bench_target = \"truth\", mse = TRUE and uncertainty = \"bootstrap\""
+         else if (length(y) && (min(y) < 0 || max(y) > 1)) "the outcome has values outside [0, 1]"
+         else if (length(targets) && (min(targets) < 0 || max(targets) > 1)) "some benchmark targets lie outside [0, 1]"
+  if (is.null(why)) return("beta")
+  if (explicit) stop("bench_target_dist = \"beta\" does not apply: ", why, ".", call. = FALSE)
+  "normal"
+}
+
+# Internal: the table bench_target_check of a fit with bench_target_dist = "beta", one row per benchmark group.
+# truth: G x B group truths; target: the beta targets of .megb_target_star(); draws: B x G normal draws of the target error.
+.megb_target_check <- function(truth, target, draws, se) {
+  g <- rownames(target); normal <- truth + t(draws[, g, drop = FALSE])
+  data.frame(group = g, target_se = as.numeric(se[g]),
+             truth_mean = rowMeans(truth), target_mean = rowMeans(target),
+             error_rmse = sqrt(rowMeans((target - truth)^2)),
+             normal_below_0 = rowMeans(normal <= 1e-7), normal_above_1 = rowMeans(normal >= 1 - 1e-7),
+             se_reduced = rowMeans(attr(target, "reduced")), truth_outside = rowMeans(attr(target, "outside")),
+             row.names = NULL, stringsAsFactors = FALSE)
 }
 
 # Internal: benchmark-target perturbation for megb, the same method as perturb_benchmark in xgb.
