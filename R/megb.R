@@ -356,7 +356,12 @@
 #'   \eqn{m(1 - m)} when every sample value lies in [0, 1], and \eqn{m} itself when every value is at
 #'   least 0, divided by its sample mean, and \eqn{H_d} is its population mean in the area. The calibrated
 #'   prediction \eqn{m} is the mean outcome of sample rows with a similar booster prediction, from a smooth
-#'   quasi-binomial or quasi-Poisson fit. Boosters can predict a rate below 0, and \eqn{m} cannot be. The sampling noise \code{ea_noise_var} follows the same form, with its
+#'   quasi-binomial or quasi-Poisson fit. Boosters can predict a rate below 0, and \eqn{m} cannot be.
+#'   For a rate, this is the generalized variance function of Hawala and Lahiri (2010, Model III), in which
+#'   the log of the variance is linear in the log of \eqn{m(1 - m)}. They smooth sampling variances and fit
+#'   by least squares. Here the function also serves the area effects and the EA errors, \eqn{m} is
+#'   calibrated, and the fit is by maximum likelihood.
+#'   The sampling noise \code{ea_noise_var} follows the same form, with its
 #'   overall level kept. One exponent \eqn{b} between 0 and 2 is estimated with \eqn{\sigma_a^2} by
 #'   maximum likelihood and reported in \code{boot_diag$boot_area_var$ea_term$var_exponent}. Give
 #'   \code{ea_noise_var} as a pooled variance divided by the EA's number of sampled households, not as
@@ -677,6 +682,10 @@
 #' @references
 #' Duan, N. (1983). Smearing estimate: a nonparametric retransformation method.
 #' Journal of the American Statistical Association, 78, 605-610.
+#'
+#' Hawala, S. and Lahiri, P. (2010). Variance Modeling in the U.S. Small Area
+#' Income and Poverty Estimates Program for the American Community Survey.
+#' U.S. Census Bureau working paper.
 #'
 #' Merfeld, J. D., Dang, H., & Newhouse, D. (2025). Improving Estimates of
 #' Mean Welfare and Uncertainty in Developing Countries. The World Bank.

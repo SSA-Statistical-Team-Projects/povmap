@@ -10,7 +10,9 @@
 # every value is at least 0. m = E(Y | f) is the mean outcome at the booster prediction f (.megb_calibrate()). Boosters can
 # predict a rate below 0. Used directly, those predictions all sit at the floor of g, which pulls b down and leaves too
 # much variance where the outcome is rare. The calibration serves these variances only. Point estimates, residuals and
-# simulated truths keep f. b = 0 is the constant model, b = 1 the binomial form and, for a level, b = 2 a constant
+# simulated truths keep f. For a rate this is the generalized variance function of Hawala and Lahiri (2010, Model III),
+# log v linear in log[m (1 - m)], fitted by ML and used for area effects and EA errors as well as sampling noise.
+# b = 0 is the constant model, b = 1 the binomial form and, for a level, b = 2 a constant
 # coefficient of variation. c_b keeps the mean of the noise variance over sampled households at its input value (the rows
 # are weighted by 1 / s_j^2, which is proportional to the households per EA when s_j^2 is a pooled variance over n_j).
 # So one input, the pooled variance over n_j, serves every outcome. An EA's own variance should not be passed: with few

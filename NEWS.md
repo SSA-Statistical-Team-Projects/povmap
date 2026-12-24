@@ -2,6 +2,7 @@
 
 * **Change in uncertainty.** `megb(boot_var_model = "predicted")`, the default, now lets the bootstrap variances follow the calibrated prediction, which is the mean outcome of sample rows with a similar booster prediction. It used the booster prediction itself. MSEs and intervals change. Point estimates do not change, and neither does anything under `"constant"`.
 * Boosters can predict a rate below 0. All such predictions counted as 0.001 in the variance formula, which pulled the estimated exponent down and left the MSE too large where the outcome is rare. In simulations with low rates the estimated MSE over the actual MSE in the lowest third of areas fell by about 10 to 20%, for example from 2.6 to 2.1. It stays too large there. Coverage did not change, and other settings changed little. The mean MSE over all areas also changed little.
+* For a rate, the formula has the form of the generalized variance function of Hawala and Lahiri (2010, Model III), which the help page now cites, with the differences.
 * `splines`, which comes with R, is now imported.
 
 # povmap 1.0.8.9048 (development): megb() bootstrap variances follow the predicted level by default
