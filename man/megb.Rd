@@ -53,6 +53,7 @@ megb(
   ea_var = NULL,
   ea_size = NULL,
   ea_count = NULL,
+  boot_var_model = c("predicted", "constant"),
   boot_synthetic = FALSE,
   ci_scale = c("original", "truncated", "logit"),
   tune = getOption("megb.tune", TRUE),
@@ -220,6 +221,28 @@ in each \code{ea_id} unit, from the sampling frame. Whole numbers of at least 1,
 within a unit. It is used as \eqn{m_k} directly (raised to the number of sample rows linked
 to the unit), and everything else works as with \code{ea_size}. Give \code{ea_size} or
 \code{ea_count}, not both.}
+
+\item{boot_var_model}{how the bootstrap's variances vary across areas and EAs, one of \code{"predicted"}
+(default) or \code{"constant"}. It changes the uncertainty only, never the point estimates.
+\code{"constant"} gives every area effect one variance and every EA error one variance.
+\code{"predicted"} lets both follow the predicted level. The spread of a rate is smaller near 0
+and 1, and the spread of an income grows with its level, so one common variance makes the MSE too
+large where the prediction is low and too small where it is high. The variances are
+\eqn{\sigma_u^2 H_d^b} for area effects and \eqn{\sigma_a^2 h_j^b} for EA errors. Here \eqn{h} is
+\eqn{f(1 - f)} of the booster prediction \eqn{f} when every sample value lies in [0, 1], and
+\eqn{f} itself when every value is at least 0, divided by its sample mean, and \eqn{H_d} is its
+population mean in the area. The sampling noise \code{ea_noise_var} follows the same form, with its
+overall level kept. One exponent \eqn{b} between 0 and 2 is estimated with \eqn{\sigma_a^2} by
+maximum likelihood and reported in \code{boot_diag$boot_area_var$ea_term$var_exponent}. Give
+\code{ea_noise_var} as a pooled variance divided by the EA's number of sampled households, not as
+each EA's own variance, which is zero in every EA without cases and biases \eqn{\sigma_a^2}. Needs
+\code{boot_truth = "ea"}, \code{ea_noise_var}, \code{transformation = "no"},
+\code{uncertainty = "bootstrap"} and an outcome without negative values. Where a call that leaves
+\code{boot_var_model} at its default lacks one of these, megb uses \code{"constant"} and says so in a
+message. A call that sets \code{"predicted"} itself stops instead. The default is also \code{"constant"}, with
+a message, where \code{ea_noise_var} is 0 in every row (household-level data). \code{"predicted"} has not been
+tested there, but can be set. Give rates on a 0 to 1 scale, because a
+rate in percent is treated as a level. The version used is returned as \code{boot_var_model}.}
 
 \item{bootstrap_refit}{one of \code{"leaves_only"} (default),
 \code{"full"}, or \code{"lmm_only"}.

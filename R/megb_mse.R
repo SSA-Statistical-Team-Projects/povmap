@@ -26,6 +26,7 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
                      bench_star = NULL,
                      boot_area_var = "centred",
                      boot_truth = "area",
+                     boot_var_model = "constant",
                      ea_var = NULL,
                      boot_synthetic = FALSE,
                      em_stop = "plateau",
@@ -299,6 +300,18 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
   .bav_env <- getOption("povmap.boot_area_var.diag_env")
   if (is.environment(.bav_env)) .bav_env$u_d_star <- u_d_star
 
+  # boot_var_model = "predicted" (R/megb_var_model.R): the area effects, like the EA errors below, get a variance that
+  # follows the predicted level. The draws above are multiplied by a factor per area, so no random number changes.
+  vmod <- NULL
+  if (identical(boot_var_model, "predicted")) {
+    if (is.null(smp_data$.megb_ea_s2)) stop("boot_var_model = \"predicted\" needs ea_noise_var.")
+    vmod <- .megb_var_model(Y = Y, f_smp = if (!is.null(gb_cf)) gb_cf else gb_smp, f_pop = gb_pop_vec,
+                            s2 = smp_data$.megb_ea_s2, smp_dom = match(as.character(smp_data[[dom_name]]), domains),
+                            pop_dom = match(as.character(pop_data[[dom_name]]), domains), pw = pw_pop,
+                            area_w = if (isTRUE(weightedBS)) area_w else NULL)
+    u_d_star <- u_d_star * vmod$u_factor
+  }
+
   # Map u_d* to smp-row level via domain index.
   smp_dom_idx <- match(as.character(smp_data[[dom_name]]), domains)
   u_smp       <- u_d_star[smp_dom_idx, , drop = FALSE]
@@ -344,7 +357,9 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
   if (identical(boot_truth, "ea")) {
     if (!is.null(getOption("povmap.boot_ea.var")) || isTRUE(getOption("povmap.boot_ea.eta_draw", FALSE)))
       stop("boot_truth = \"ea\" adds the EA term itself. Set boot_truth = \"area\" to use the povmap.boot_ea.* options.")
-    if (is.null(ea_var)) {
+    if (!is.null(vmod)) {
+      ea_fit <- vmod; sigma_a2 <- vmod$sigma_a2
+    } else if (is.null(ea_var)) {
       s2_row <- smp_data$.megb_ea_s2
       if (is.null(s2_row) || length(s2_row) != length(Y))
         stop("boot_truth = \"ea\" needs ea_noise_var or ea_var.")
@@ -356,7 +371,7 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
     }
     ea_term <- .megb_ea_setup(sigma_a2, n_pop = nrow(pop_data), pop_ea_id = pop_data$.megb_ea_id, smp_ea_id = smp_data$.megb_ea_id,
                               pool_sd = ran_obj$area_mm$pool_sd, corrected_bt = corrected_bt, e_smp = e_smp,
-                              pop_ea_m = pop_data$.megb_ea_m)
+                              pop_ea_m = pop_data$.megb_ea_m, scale_pop = vmod$scale_pop, scale_smp = vmod$scale_smp)
     .bam$ea_term <- list(sigma_a2 = sigma_a2, source = if (is.null(ea_fit)) "ea_var" else "estimated",
                          sigma_u2_ea_fit = if (is.null(ea_fit)) NA_real_ else ea_fit$sigma_u2,
                          n_ea_pop = if (ea_term$pseudo) sum(ea_term$unit_m) else ea_term$n_ea,
@@ -365,6 +380,7 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
                          n_units_pop = if (ea_term$pseudo) ea_term$n_ea else NA_integer_,
                          ea_mode = if (ea_term$pseudo) "pseudo_ea" else "ea_id",
                          lambda_mean = ea_term$lambda)
+    if (!is.null(vmod)) .bam$ea_term <- c(.bam$ea_term, list(var_exponent = vmod$b, var_basis = vmod$basis))
     if (!(sigma_a2 > 0)) ea_term <- NULL
   }
 

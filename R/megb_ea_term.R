@@ -93,8 +93,10 @@
 # which is what splitting the unit into m_k equal EA rows gives for the area mean. Its share s_k of the area then
 # adds sigma_a^2 s_k^2 / m_k to the truth's variance, in place of sigma_a^2 s_k^2. The back-transformation keeps
 # the within-unit part sigma_a^2 (1 - 1/m_k) in its variance term (re_shift is per population row).
+# scale_pop and scale_smp (boot_var_model = "predicted", R/megb_var_model.R): factors of sigma_a^2 for the population
+# and the sample rows. An EA of several population rows has the mean of its rows' factors. NULL: 1 everywhere.
 .megb_ea_setup <- function(sigma_a2, n_pop, pop_ea_id, smp_ea_id, pool_sd, corrected_bt, e_smp = NULL,
-                           pop_ea_m = NULL) {
+                           pop_ea_m = NULL, scale_pop = NULL, scale_smp = NULL) {
   pseudo <- !is.null(pop_ea_m)
   if (pseudo && is.null(pop_ea_id)) stop("ea_size needs ea_id.")
   if (is.null(pop_ea_id)) {
@@ -127,8 +129,12 @@
   } else {
     m_row <- rep(0, n_smp); v_row <- rep(if (is.finite(pool_sd)) pool_sd^2 else 0, n_smp)
   }
-  lam_row <- ifelse(v_row > 0, pmin(1, sigma_a2 / v_row), 0)
-  sd_row  <- sqrt(pmax(sigma_a2 - lam_row^2 * v_row, 0))
+  sa_row  <- if (is.null(scale_smp)) sigma_a2 else sigma_a2 * scale_smp
+  sa_ea   <- if (is.null(scale_pop)) sigma_a2
+             else if (is.null(ea_lev)) sigma_a2 * scale_pop
+             else sigma_a2 * as.numeric(tapply(scale_pop, factor(pop_ea, levels = seq_len(n_ea)), mean))
+  lam_row <- ifelse(v_row > 0, pmin(1, sa_row / v_row), 0)
+  sd_row  <- sqrt(pmax(sa_row - lam_row^2 * v_row, 0))
   lambda  <- if (n_smp) mean(lam_row) else 0
   re_shift <- 0
   if (isTRUE(attr(corrected_bt, "uses_re_var")) && sigma_a2 > 0) {
@@ -136,7 +142,7 @@
     if (is.numeric(s2bt) && length(s2bt) == 1L && is.finite(s2bt))
       re_shift <- if (pseudo) -pmin(sigma_a2 / unit_m[pop_ea], s2bt) else -min(sigma_a2, s2bt)
   }
-  list(sigma_a2 = sigma_a2, pop_ea = pop_ea, n_ea = n_ea, smp_match = smp_match, lambda = lambda,
+  list(sigma_a2 = sigma_a2, sigma_a2_ea = sa_ea, pop_ea = pop_ea, n_ea = n_ea, smp_match = smp_match, lambda = lambda,
        m_row = m_row, lam_row = lam_row, sd_row = sd_row, re_shift = re_shift,
        n_matched = if (is.null(smp_match)) 0L else sum(!is.na(smp_match)),
        pseudo = pseudo, unit_m = unit_m, unit_n = unit_n)
@@ -162,7 +168,7 @@
 # (sample row order of smp_match). Draws from the RNG stream the caller has set.
 .megb_ea_draw <- function(ea, e_b) {
   if (!isTRUE(ea$pseudo)) {
-    a <- stats::rnorm(ea$n_ea, sd = sqrt(ea$sigma_a2))
+    a <- stats::rnorm(ea$n_ea, sd = sqrt(ea$sigma_a2_ea))
     if (ea$n_matched > 0L) {
       m <- which(!is.na(ea$smp_match))
       a[ea$smp_match[m]] <- ea$lam_row[m] * (e_b[m] - ea$m_row[m]) + ea$sd_row[m] * stats::rnorm(length(m))
@@ -175,7 +181,7 @@
     m <- which(!is.na(ea$smp_match))
     a_rows[m] <- ea$lam_row[m] * (e_b[m] - ea$m_row[m]) + ea$sd_row[m] * stats::rnorm(length(m))
   }
-  .megb_ea_unit_errors(ea, ea$sigma_a2, z, a_rows)[ea$pop_ea]
+  .megb_ea_unit_errors(ea, ea$sigma_a2_ea, z, a_rows)[ea$pop_ea]
 }
 
 # Internal: checks of megb()'s EA arguments against the input data.
