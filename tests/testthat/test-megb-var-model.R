@@ -89,6 +89,15 @@ test_that("megb(boot_var_model = \"predicted\") changes the MSE only, and checks
   et <- b$boot_diag$boot_area_var$ea_term
   expect_true(et$var_exponent >= 0 && et$var_exponent <= 2); expect_identical(et$var_basis, "rate")
   expect_null(a$boot_diag$boot_area_var$ea_term$var_exponent)
+  # the refitting variance: taken out with "predicted" and "leaves_only" only, the same with every benchmark-free output option
+  rv <- b$boot_diag$boot_area_var$refit_var
+  expect_true(rv$removed_share >= 0 && rv$removed_share <= 0.9); expect_null(a$boot_diag$boot_area_var$refit_var)
+  expect_null(b$boot_diag$synthetic)
+  expect_identical(b$var, run(ea_noise_var = "s2", ea_id = "ea", boot_synthetic = TRUE)$var)
+  expect_null(run(ea_noise_var = "s2", ea_id = "ea", bootstrap_refit = "lmm_only")$boot_diag$boot_area_var$refit_var)
+  # the first pass leaves the random number stream where one pass leaves it
+  set.seed(9); run(ea_noise_var = "s2", ea_id = "ea", boot_var_model = "constant"); u1 <- runif(1)
+  set.seed(9); run(ea_noise_var = "s2", ea_id = "ea"); expect_identical(runif(1), u1)
   expect_error(run(boot_var_model = "predicted"), "ea_noise_var")
   expect_error(run(ea_noise_var = "s2", ea_id = "ea", boot_var_model = "predicted", transformation = "log"), "transformation")
 })
@@ -127,4 +136,13 @@ test_that("megb() uses \"predicted\" by default, and \"constant\" with a message
 
   expect_error(run(ea_noise_var = "s2", ea_var = 0.001, boot_var_model = "predicted"), "ea_noise_var")
   expect_error(run(ea_noise_var = "s2", y = "neg", boot_var_model = "predicted"), "negative")
+})
+
+test_that(".megb_refit_var takes the refitting variance out of the drawn area effects", {
+  f <- povmap:::.megb_refit_var; uf <- sqrt(c(0.5, 1, 1.5))
+  r <- f(uf, 0.04, c(0.005, 0.01, 0))
+  expect_equal(0.04 * r$u_factor^2, c(0.015, 0.03, 0.06)); expect_equal(r$removed_share, 0.015 / 0.12); expect_equal(r$n_floor, 0)
+  r <- f(uf, 0.04, c(1, 0.01, NA))
+  expect_equal(0.04 * r$u_factor^2, c(0.002, 0.03, 0.06)); expect_equal(r$n_floor, 1)
+  expect_equal(f(uf, 0, c(1, 1, 1))$u_factor, uf)
 })

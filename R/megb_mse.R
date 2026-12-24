@@ -34,7 +34,25 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
                      uncertainty = "bootstrap",
                      psu = NULL,
                      bag_bootstrap = "first",
+                     refit_var = NULL,
                      ...) {
+  # refit_var (boot_var_model = "predicted" with the leaves_only bootstrap): the variance across replicates of each area's
+  #   refitted booster prediction, which .megb_refit_var() takes out of the drawn area effects. NULL: a first pass of the same
+  #   bootstrap estimates it here, with nothing taken out. FALSE: this call is that first pass.
+  if (is.null(refit_var) && identical(boot_var_model, "predicted") && identical(uncertainty, "bootstrap") &&
+      identical(bootstrap_refit, "leaves_only") && .megb_fm_engine(gbm_engine)) {
+    # Every argument as given, before anything below changes it. The random number state is restored, so both passes use the
+    # same draws. The first pass needs no benchmark and no EA term. 50 replicates are enough: with 100, the MSE of an area moved
+    # by 1% or less in most settings, against about 20% between two seeds.
+    first <- c(mget(setdiff(names(formals()), "...")), list(...))
+    first[c("benchmark_fn", "bench_star")] <- list(NULL)
+    first$boot_truth <- "area"; first$boot_synthetic <- TRUE; first$refit_var <- FALSE
+    first$B <- max(2L, min(B, as.integer(getOption("povmap.boot_refit_B", 50L))))
+    message("First bootstrap pass, for the variance that refitting the booster adds to each area")
+    first <- .megb_keep_rng(do.call(mse_megb, first))
+    refit_var <- stats::setNames(apply(first$synth_boot_orig, 1, stats::var, na.rm = TRUE), first$domains)
+    rm(first)
+  }
   # boot_synthetic = TRUE (MEGB_BOOT_FIX_PREREG_v8_final.md, option A): also return, for every replicate, the cross-fitted SYNTHETIC area prediction on the
   # reporting scale (booster part only, no area effect, the back-transform of an unsampled area), so that the MSE of the synthetic prediction of the sampled
   # areas can be read from the same replicates. Nothing else changes (estimates, MSE and intervals are bit-identical to boot_synthetic = FALSE).
@@ -309,6 +327,11 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
                             s2 = smp_data$.megb_ea_s2, smp_dom = match(as.character(smp_data[[dom_name]]), domains),
                             pop_dom = match(as.character(pop_data[[dom_name]]), domains), pw = pw_pop,
                             area_w = if (isTRUE(weightedBS)) area_w else NULL)
+    if (is.numeric(refit_var)) {
+      rv <- .megb_refit_var(vmod$u_factor, mean(ran_effs^2), refit_var[domains])
+      vmod$u_factor <- rv$u_factor
+      .bam$refit_var <- rv[c("removed_share", "n_floor")]
+    }
     u_d_star <- u_d_star * vmod$u_factor
   }
 
@@ -618,7 +641,7 @@ mse_megb <- function(Y, X, dom_name, smp_data, model, error_sd, pop_data,
         gb_pop_cell_boot_list  <- vector("list", B)     # per-cell replicate booster predictions (per-cell path only)
         sb2_boot_vec           <- rep(NA_real_, B)      # the replicate's sigma_b*^2
       }
-      if (isTRUE(boot_synthetic) && isTRUE(getOption("povmap.leaves_only.em", FALSE)))
+      if (isTRUE(boot_synthetic) && !isFALSE(refit_var) && isTRUE(getOption("povmap.leaves_only.em", FALSE)))
         warning("boot_synthetic = TRUE with options(povmap.leaves_only.em = TRUE): the replicate EM estimates the random effect from all areas, so a fold model's ",
                 "training target depends weakly (through the variance components and the intercept) on the held-out area's replicate data; the default single pass is exactly held out.")
 

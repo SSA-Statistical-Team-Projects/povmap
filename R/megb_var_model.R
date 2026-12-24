@@ -81,3 +81,14 @@
   message("megb(): the bootstrap variances do not follow the predicted level, because ", why,
           ". The bootstrap uses boot_var_model = \"constant\". Set it yourself to silence this message.")
 }
+
+# The replicates refit the booster, so their estimates already vary by refit_var in each area. The area effects come from the
+# spread of the area means around the fitted booster, which holds that error too, so drawing them at full variance counts it
+# twice. This takes it out of the drawn variance ran_var * u_factor^2, in the way Mendez and Lohr (2011) correct the residual
+# variance of a random forest, and keeps at least a tenth of that variance.
+.megb_refit_var <- function(u_factor, ran_var, refit_var, floor = 0.1) {
+  refit_var <- as.numeric(refit_var); refit_var[!is.finite(refit_var)] <- 0
+  v0 <- ran_var * u_factor^2; v1 <- pmax(v0 - refit_var, floor * v0)
+  if (!(ran_var > 0)) return(list(u_factor = u_factor, removed_share = 0, n_floor = 0L))
+  list(u_factor = sqrt(v1 / ran_var), removed_share = 1 - sum(v1) / sum(v0), n_floor = sum(v0 - refit_var < floor * v0))
+}

@@ -237,6 +237,18 @@ For a rate, this is the generalized variance function of Hawala and Lahiri (2010
 the log of the variance is linear in the log of \eqn{m(1 - m)}. They smooth sampling variances and fit
 by least squares. Here the function also serves the area effects and the EA errors, \eqn{m} is
 calibrated, and the fit is by maximum likelihood.
+The bootstrap refits the booster in every replicate, so the replicate estimates already carry the
+error of its trees. The estimated area effects hold that error too, and drawing them at their full
+variance would count it twice. With \code{bootstrap_refit = "leaves_only"}, a first bootstrap pass of up to
+50 replicates estimates the variance that refitting adds to each area, and that much is taken out of
+the area effect's variance. At least a tenth of the variance always stays. Mendez and Lohr (2011) correct
+the residual variance of a random forest by such a bootstrap step, and Krennmair and Schmid (2022) use it
+for the unit-level variance in small area estimation. Applying it to the area effects is new here. The
+first pass adds up to half the time of a bootstrap of 100 replicates.
+\code{boot_diag$boot_area_var$refit_var} reports the share of the area variance taken out
+(\code{removed_share}) and the number of areas at the lower limit (\code{n_floor}). The step is not
+applied with \code{"lmm_only"}, which keeps the booster fixed, nor with \code{"full"}, where it has
+not been tested.
 The sampling noise \code{ea_noise_var} follows the same form, with its
 overall level kept. One exponent \eqn{b} between 0 and 2 is estimated with \eqn{\sigma_a^2} by
 maximum likelihood and reported in \code{boot_diag$boot_area_var$ea_term$var_exponent}. Give
@@ -834,6 +846,12 @@ Journal of the American Statistical Association, 78, 605-610.
 Hawala, S. and Lahiri, P. (2010). Variance Modeling in the U.S. Small Area
 Income and Poverty Estimates Program for the American Community Survey.
 U.S. Census Bureau working paper.
+
+Krennmair, P. and Schmid, T. (2022). Flexible domain prediction using mixed effects
+random forests. Journal of the Royal Statistical Society Series C, 71(5), 1865-1894.
+
+Mendez, G. and Lohr, S. (2011). Estimating residual variance in random forest
+regression. Computational Statistics & Data Analysis, 55(11), 2937-2950.
 
 Merfeld, J. D., Dang, H., & Newhouse, D. (2025). Improving Estimates of
 Mean Welfare and Uncertainty in Developing Countries. The World Bank.
