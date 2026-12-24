@@ -26,6 +26,41 @@ test_that(".megb_var_model keeps the overall scale of the area effects", {
   expect_error(povmap:::.megb_var_model(z$y - 1, z$f, z$f, z$s2, z$dom, z$dom), "negative")
 })
 
+test_that(".megb_calibrate gives the mean outcome at each prediction, inside the bounds", {
+  set.seed(3); p <- plogis(rnorm(4000, -3, 1)); y <- rbinom(4000, 15, p) / 15
+  f <- p * 1.3 - 0.05                                                    # predictions that are off, some below 0
+  m <- povmap:::.megb_calibrate(f, y, "rate")(f)
+  expect_gt(mean(f < 0), 0.3); expect_true(all(m > 0 & m < 1))
+  expect_equal(mean(m), mean(y), tolerance = 1e-6)
+  mid <- f > quantile(f, 0.05) & f < quantile(f, 0.95)
+  expect_lt(sqrt(mean((m - p)[mid]^2)), 0.15 * sqrt(mean((f - p)[mid]^2)) + 0.005)
+  cal <- povmap:::.megb_calibrate(f, y, "rate")
+  expect_equal(cal(min(f) - 1), cal(min(f))); expect_equal(cal(max(f) + 1), cal(max(f)))
+  # a level does not depend on its unit
+  expect_equal(povmap:::.megb_calibrate(f * 1000, y * 1000, "level")(f * 1000), 1000 * povmap:::.megb_calibrate(f, y, "level")(f),
+               tolerance = 1e-5)
+})
+
+test_that(".megb_calibrate and .megb_var_model work with ties, a constant prediction and few rows", {
+  cal <- function(f, y, b = "rate") povmap:::.megb_calibrate(f, y, b)(f)
+  set.seed(4); y <- rbinom(60, 10, 0.2) / 10
+  expect_equal(cal(rep(0.2, 60), y), rep(mean(y), 60))
+  two <- rep(c(0.1, 0.4), 30); expect_equal(cal(two, y), as.numeric(ave(y, two)), tolerance = 1e-6)
+  mostly <- c(rep(0.1, 50), seq(0.2, 0.5, length.out = 10)); expect_true(all(is.finite(cal(mostly, y))))
+  expect_true(all(is.finite(cal(c(0.1, 0.2, 0.3, 0.4), c(0, 0.1, 0.3, 0.2)))))
+  expect_true(all(is.finite(cal(runif(60), rep(0, 60)))))
+  dom <- rep(1:12, each = 5)
+  for (f in list(rep(0.2, 60), two, mostly)) {
+    v <- povmap:::.megb_var_model(y, f, f, rep(0.01, 60), dom, dom)
+    expect_true(all(is.finite(c(v$sigma_a2, v$b, v$u_factor, v$scale_pop, v$scale_smp)))) }
+})
+
+test_that("predictions below 0 no longer pull the variance exponent down", {
+  b <- sapply(1:6, function(i) { z <- sim_rows(i, 1.4); s <- z$f * 1.4 - 0.4 * mean(z$f) - 0.03
+    povmap:::.megb_var_model(z$y, s, s, z$s2, z$dom, z$dom)$b })
+  expect_equal(mean(b), 1.4, tolerance = 0.2)
+})
+
 test_that(".megb_ea_setup scales the EA variance by EA, and factors of 1 change nothing", {
   E <- matrix(rnorm(3 * 500, sd = 0.07), 3)
   a0 <- povmap:::.megb_ea_setup(0.002, 5, c(1, 1, 2, 3, 4), c(2, NA, 4), 1, NULL, e_smp = E)
@@ -54,6 +89,15 @@ test_that("megb(boot_var_model = \"predicted\") changes the MSE only, and checks
   et <- b$boot_diag$boot_area_var$ea_term
   expect_true(et$var_exponent >= 0 && et$var_exponent <= 2); expect_identical(et$var_basis, "rate")
   expect_null(a$boot_diag$boot_area_var$ea_term$var_exponent)
+  # the refitting variance: taken out with "predicted" and "leaves_only" only, the same with every benchmark-free output option
+  rv <- b$boot_diag$boot_area_var$refit_var
+  expect_true(rv$removed_share >= 0 && rv$removed_share <= 0.9); expect_null(a$boot_diag$boot_area_var$refit_var)
+  expect_null(b$boot_diag$synthetic)
+  expect_identical(b$var, run(ea_noise_var = "s2", ea_id = "ea", boot_synthetic = TRUE)$var)
+  expect_null(run(ea_noise_var = "s2", ea_id = "ea", bootstrap_refit = "lmm_only")$boot_diag$boot_area_var$refit_var)
+  # the first pass leaves the random number stream where one pass leaves it
+  set.seed(9); run(ea_noise_var = "s2", ea_id = "ea", boot_var_model = "constant"); u1 <- runif(1)
+  set.seed(9); run(ea_noise_var = "s2", ea_id = "ea"); expect_identical(runif(1), u1)
   expect_error(run(boot_var_model = "predicted"), "ea_noise_var")
   expect_error(run(ea_noise_var = "s2", ea_id = "ea", boot_var_model = "predicted", transformation = "log"), "transformation")
 })
@@ -92,4 +136,13 @@ test_that("megb() uses \"predicted\" by default, and \"constant\" with a message
 
   expect_error(run(ea_noise_var = "s2", ea_var = 0.001, boot_var_model = "predicted"), "ea_noise_var")
   expect_error(run(ea_noise_var = "s2", y = "neg", boot_var_model = "predicted"), "negative")
+})
+
+test_that(".megb_refit_var takes the refitting variance out of the drawn area effects", {
+  f <- povmap:::.megb_refit_var; uf <- sqrt(c(0.5, 1, 1.5))
+  r <- f(uf, 0.04, c(0.005, 0.01, 0))
+  expect_equal(0.04 * r$u_factor^2, c(0.015, 0.03, 0.06)); expect_equal(r$removed_share, 0.015 / 0.12); expect_equal(r$n_floor, 0)
+  r <- f(uf, 0.04, c(1, 0.01, NA))
+  expect_equal(0.04 * r$u_factor^2, c(0.002, 0.03, 0.06)); expect_equal(r$n_floor, 1)
+  expect_equal(f(uf, 0, c(1, 1, 1))$u_factor, uf)
 })

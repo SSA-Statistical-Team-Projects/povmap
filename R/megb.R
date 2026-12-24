@@ -353,9 +353,27 @@
 #'   and 1, and the spread of an income grows with its level, so one common variance makes the MSE too
 #'   large where the prediction is low and too small where it is high. The variances are
 #'   \eqn{\sigma_u^2 H_d^b} for area effects and \eqn{\sigma_a^2 h_j^b} for EA errors. Here \eqn{h} is
-#'   \eqn{f(1 - f)} of the booster prediction \eqn{f} when every sample value lies in [0, 1], and
-#'   \eqn{f} itself when every value is at least 0, divided by its sample mean, and \eqn{H_d} is its
-#'   population mean in the area. The sampling noise \code{ea_noise_var} follows the same form, with its
+#'   \eqn{m(1 - m)} when every sample value lies in [0, 1], and \eqn{m} itself when every value is at
+#'   least 0, divided by its sample mean, and \eqn{H_d} is its population mean in the area. The calibrated
+#'   prediction \eqn{m} is the mean outcome of sample rows with a similar booster prediction, from a smooth
+#'   quasi-binomial or quasi-Poisson fit. Boosters can predict a rate below 0, and \eqn{m} cannot be.
+#'   For a rate, this is the generalized variance function of Hawala and Lahiri (2010, Model III), in which
+#'   the log of the variance is linear in the log of \eqn{m(1 - m)}. They smooth sampling variances and fit
+#'   by least squares. Here the function also serves the area effects and the EA errors, \eqn{m} is
+#'   calibrated, and the fit is by maximum likelihood.
+#'   The bootstrap refits the booster in every replicate, so the replicate estimates already carry the
+#'   error of its trees. The estimated area effects hold that error too, and drawing them at their full
+#'   variance would count it twice. With \code{bootstrap_refit = "leaves_only"}, a first bootstrap pass of up to
+#'   50 replicates estimates the variance that refitting adds to each area, and that much is taken out of
+#'   the area effect's variance. At least a tenth of the variance always stays. Mendez and Lohr (2011) correct
+#'   the residual variance of a random forest by such a bootstrap step, and Krennmair and Schmid (2022) use it
+#'   for the unit-level variance in small area estimation. Applying it to the area effects is new here. The
+#'   first pass adds up to half the time of a bootstrap of 100 replicates.
+#'   \code{boot_diag$boot_area_var$refit_var} reports the share of the area variance taken out
+#'   (\code{removed_share}) and the number of areas at the lower limit (\code{n_floor}). The step is not
+#'   applied with \code{"lmm_only"}, which keeps the booster fixed, nor with \code{"full"}, where it has
+#'   not been tested.
+#'   The sampling noise \code{ea_noise_var} follows the same form, with its
 #'   overall level kept. One exponent \eqn{b} between 0 and 2 is estimated with \eqn{\sigma_a^2} by
 #'   maximum likelihood and reported in \code{boot_diag$boot_area_var$ea_term$var_exponent}. Give
 #'   \code{ea_noise_var} as a pooled variance divided by the EA's number of sampled households, not as
@@ -676,6 +694,16 @@
 #' @references
 #' Duan, N. (1983). Smearing estimate: a nonparametric retransformation method.
 #' Journal of the American Statistical Association, 78, 605-610.
+#'
+#' Hawala, S. and Lahiri, P. (2010). Variance Modeling in the U.S. Small Area
+#' Income and Poverty Estimates Program for the American Community Survey.
+#' U.S. Census Bureau working paper.
+#'
+#' Krennmair, P. and Schmid, T. (2022). Flexible domain prediction using mixed effects
+#' random forests. Journal of the Royal Statistical Society Series C, 71(5), 1865-1894.
+#'
+#' Mendez, G. and Lohr, S. (2011). Estimating residual variance in random forest
+#' regression. Computational Statistics & Data Analysis, 55(11), 2937-2950.
 #'
 #' Merfeld, J. D., Dang, H., & Newhouse, D. (2025). Improving Estimates of
 #' Mean Welfare and Uncertainty in Developing Countries. The World Bank.

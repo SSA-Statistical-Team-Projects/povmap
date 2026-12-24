@@ -105,3 +105,23 @@ test_that("the full-refit bootstrap does not depend on bootstrap_cores", {
   expect_identical(s, povmap:::.megb_replicate_seeds(5, 3))
   set.seed(2); st <- .Random.seed; invisible(povmap:::.megb_with_seed(9, runif(2))); expect_identical(.Random.seed, st)
 })
+
+# boot_var_model = "predicted" runs the bootstrap twice, the first time for the refitting variance (refit_var in mse_megb()).
+test_that("parallel leaves_only bootstrap is identical with boot_var_model = \"predicted\"", {
+  skip_on_cran(); skip_if_not_installed("lightgbm")
+  skip_if_not("povmap" %in% rownames(utils::installed.packages())); skip_if_dev_povmap()
+  set.seed(5); D <- 30; P <- data.frame(dom = rep(sprintf("d%02d", 1:D), each = 12)); n <- nrow(P)
+  P$ea <- seq_len(n); P$x1 <- rnorm(n); P$x2 <- rnorm(n)
+  P$p <- plogis(-1.5 + 0.8 * P$x1 + rnorm(D, 0, 0.4)[rep(1:D, each = 12)] + rnorm(n, 0, 0.5))
+  S <- P[P$dom <= "d24" & rep(1:12, D) <= 5, ]; S$y <- rbinom(nrow(S), 12, S$p) / 12
+  S$s2 <- mean(S$y * (1 - S$y)) / 11
+  fit <- function(cores, bags) suppressMessages(suppressWarnings(povmap::megb(
+    y ~ x1 + x2, smp_data = S, pop_data = P[, c("dom", "ea", "x1", "x2")], domains = "dom", mse = TRUE, B = 12,
+    tune = FALSE, n_bag = 2, bag_bootstrap = bags, ea_noise_var = "s2", ea_id = "ea", boot_var_model = "predicted",
+    bootstrap_cores = cores, seed = 11)))
+  for (bags in c("first", "all")) {
+    a <- fit(0, bags); b <- fit(2, bags)
+    for (nm in c("ind", "MSE", "var", "CI")) expect_identical(a[[nm]], b[[nm]], info = paste(nm, bags))
+    expect_identical(a$boot_diag$boot_area_var$refit_var, b$boot_diag$boot_area_var$refit_var)
+  }
+})
