@@ -47,7 +47,7 @@
 #' @return Creates the plots demanded, and, if selected, a fortified data.frame
 #' containing the mapdata and chosen indicators.
 #' @seealso \code{\link{direct}}, \code{\link{ebp}}, \code{\link{fh}},
-#' \code{\link{emdiObject}}
+#' \code{\link{povmapObject}}
 #' @examples
 #' \donttest{
 #' data("eusilcA_pop")
@@ -96,7 +96,7 @@
 #' )
 #' }
 #' @export
-#' @importFrom reshape2 melt
+#'
 #' @importFrom ggplot2 aes geom_polygon facet_wrap fortify coord_equal labs
 #' @importFrom ggplot2 theme element_blank guides scale_fill_gradient
 #' @importFrom ggplot2 scale_colour_gradient geom_sf
@@ -225,7 +225,7 @@ plot_real <- function(object,
       }
     }
     map_data <- map_data[matcher, ]
-
+    map_obj <- merge(x = map_obj, y = map_data)
     # map_data <- map_data[, !colnames(map_data) %in% c(
     #   map_dom_id,
     #   names(map_tab)
@@ -246,9 +246,9 @@ plot_real <- function(object,
       }
     }
     map_data <- map_data[matcher, ]
-  }
 
-  map_obj <- merge(x = map_obj, y = map_data)
+    map_obj <- merge(x = map_obj, y = map_data, by.x = map_dom_id, by.y = "Domain")
+  }
 
   indicator <- colnames(map_data)
   indicator <- indicator[!(indicator %in% c("Domain", map_dom_id))]
@@ -300,7 +300,7 @@ get_polygone <- function(values) {
   )
 
   combo <- merge(poly, values, by = "id", all = TRUE, sort = FALSE)
-  melt(combo[order(combo$ordering), ], id.vars = c("id", "x", "y", "ordering"))
+  reshape2::melt(combo[order(combo$ordering), ], id.vars = c("id", "x", "y", "ordering"))
 }
 
 get_scale_points <- function(y, ind, scale_points) {

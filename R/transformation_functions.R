@@ -66,7 +66,7 @@ data_transformation <- function(fixed,
                                 transformation,
                                 lambda) {
 
-  y_vector <- as.matrix(smp_data[paste(fixed[2])])
+  y_vector <- as.matrix(smp_data[paste(fixed[[2]])])
 
   transformed <- if (transformation == "no") {
     no_transform(y = y_vector, shift = NULL)
@@ -82,9 +82,12 @@ data_transformation <- function(fixed,
     arcsin_transform(y = y_vector, shift = NULL)
   } else if (transformation == "ordernorm") {
     ordernorm(y = y_vector, shift = NULL)
+  } else if (transformation=="logit") {
+    logit_transform(y = y_vector, shift = NULL)
   }
 
-  smp_data[paste(fixed[2])] <- transformed$y
+
+  smp_data[paste(fixed[[2]])] <- transformed$y
 
   return(list(transformed_data = smp_data, shift = transformed$shift))
 } # End data_transformation
@@ -98,25 +101,52 @@ data_transformation <- function(fixed,
 std_data_transformation <- function(fixed = fixed, smp_data, transformation,
                                     lambda) {
 
-  y_vector <- as.matrix(smp_data[paste(fixed[2])])
+  y_vector <- as.matrix(smp_data[paste(fixed[[2]])])
 
-  std_transformed <- if (transformation == "box.cox") {
-    as.data.frame(box_cox_std(y = y_vector, lambda = lambda))
-  } else if (transformation == "dual") {
-    as.data.frame(dual_std(y = y_vector, lambda = lambda))
-  } else if (transformation == "log.shift") {
-    as.data.frame(log_shift_opt_std(y = y_vector, lambda = lambda))
-  } else if (transformation == "log") {
-    smp_data[paste(fixed[2])]
-  } else if (transformation == "no") {
-    smp_data[paste(fixed[2])]
-  } else if (transformation == "arcsin") {
-      smp_data[paste(fixed[2])]
-  } else if (transformation == "ordernorm") {
-    smp_data[paste(fixed[2])]
+  if (transformation == "box.cox") {
+    std_transformed <-  as.data.frame(box_cox_std(y = y_vector, lambda = lambda))
+  }
+  else if (transformation == "dual") {
+    std_transformed <- as.data.frame(dual_std(y = y_vector, lambda = lambda))
+  }
+  else if (transformation == "log.shift") {
+    std_transformed <-  as.data.frame(log_shift_opt_std(y = y_vector, lambda = lambda))
+  }
+  else if (transformation == "log") {
+    std_transformed <- log(smp_data[paste(fixed[[2]])])
+  }
+  else if (transformation == "no") {
+    std_transformed <- smp_data[paste(fixed[[2]])]
+  }
+  else if (transformation == "arcsin") {
+    std_transformed <- smp_data[paste(fixed[[2]])]
+  }
+  else if (transformation == "ordernorm") {
+    std_transformed <- smp_data[paste(fixed[[2]])]
+  }
+  else if (transformation == "logit") {
+    std_transformed <- smp_data[paste(fixed[[2]])]
   }
 
-  smp_data[paste(fixed[2])] <- std_transformed
+#  std_transformed <- if (transformation == "box.cox") {
+#    as.data.frame(box_cox_std(y = y_vector, lambda = lambda))
+#  } else if (transformation == "dual") {
+#    as.data.frame(dual_std(y = y_vector, lambda = lambda))
+#  } else if (transformation == "log.shift") {
+#    as.data.frame(log_shift_opt_std(y = y_vector, lambda = lambda))
+#  } else if (transformation == "log") {
+#    smp_data[paste(fixed[[2]])]
+#  } else if (transformation == "no") {
+#    smp_data[paste(fixed[[2]])]
+#  } else if (transformation == "arcsin") {
+#      smp_data[paste(fixed[[2]])]
+#  } else if (transformation == "ordernorm") {
+#    smp_data[paste(fixed[[2]])]
+#  } else if (transformation == "logit") {
+#    smp_data[paste(fixed[[2]])]
+#  }
+
+  smp_data[paste(fixed[[2]])] <- std_transformed
   return(transformed_data = smp_data)
 } # End std_data_transformation
 
@@ -139,12 +169,43 @@ back_transformation <- function(y, transformation, lambda, shift,
     log_shift_opt_back(y = y, lambda = lambda)
   } else if (transformation == "arcsin") {
     arcsin_transform_back(y = y, shift = shift)
+  } else if (transformation == "sqrt") {
+    sqrt_transform_back(y = y, shift = shift)
   } else if (transformation == "ordernorm") {
     ordernorm_back(y = y, shift = shift, framework = framework, fixed = fixed)
+  } else if (transformation == "logit") {
+    logit_transform_back(y = y, shift = shift)
   }
 
   return(y = back_transformed)
 } # End back_transform
+
+transformation <- function(y, transformation, lambda, shift,
+                           framework, fixed) {
+
+
+  transformed <- if (transformation == "no") {
+    no_transform(y = y)
+  } else if (transformation == "log") {
+    log_transform(y = y, shift = shift)
+  } else if (transformation == "box.cox") {
+    box_cox(y = y, lambda = lambda, shift = shift)
+  } else if (transformation == "dual") {
+    dual(y = y, lambda = lambda, shift = shift)
+  } else if (transformation == "log.shift") {
+    log_shift_opt(y = y, lambda = lambda)
+  } else if (transformation == "arcsin") {
+    arcsin_transform(y = y, shift = shift)
+  } else if (transformation == "sqrt") {
+    sqrt_transform(y = y, shift = shift)
+  } else if (transformation == "ordernorm") {
+    ordernorm(y = y, shift = shift)
+  } else if (transformation == "logit") {
+    logit_transform(y = y, shift = shift)
+  }
+
+  return(y = transformed)
+} # End transform
 
 
 # Transformation types ---------------------------------------------------------
@@ -395,7 +456,7 @@ ordernorm <- function(y, shift = NULL) {
 
 ordernorm_back <- function(y, shift = NULL, framework, fixed){
 
-  orderNorm_obj <- orderNorm(x = framework$smp_data[,paste(fixed[2])],
+  orderNorm_obj <- orderNorm(x = framework$smp_data[,paste(fixed[[2]])],
                              warn = FALSE)
 
   y <- inv_orderNorm_trans(orderNorm_obj = orderNorm_obj, new_points_x_t = y,
@@ -430,13 +491,13 @@ inv_orderNorm_trans <- function(orderNorm_obj, new_points_x_t, warn) {
       logits <- log(pnorm(vals$x[l_idx] + min(p, na.rm = T) - min(x_t, na.rm = T)) /
                       (1 - pnorm(vals$x[l_idx] + min(p, na.rm = T) - min(x_t, na.rm = T))))
       vals$y[l_idx] <-
-        unname((logits - fit$coef[1]) / fit$coef[2])
+        unname((logits - fit$coef[1]) / fit$coef[[2]])
     }
     if (any(h_idx)) {
       logits <- log(pnorm(vals$x[h_idx] + max(p, na.rm = T) - max(x_t, na.rm = T)) /
                       (1 - pnorm(vals$x[h_idx] + max(p, na.rm = T) - max(x_t, na.rm = T))))
       vals$y[h_idx] <-
-        unname((logits - fit$coef[1]) / fit$coef[2])
+        unname((logits - fit$coef[1]) / fit$coef[[2]])
     }
   }
 
@@ -451,6 +512,68 @@ arcsin_transform <- function(y, shift = NULL) {
 }
 
 arcsin_transform_back <- function(y, shift = NULL) {
+  y <- pmax(0, pmin(y, pi/2))
   y <- sin(y)^2
+  return(y = y)
+}
+
+# Exact mean of the back-transform under normal error: if x ~ N(mu, v), y = sin(x)^2 = (1 - cos(2x))/2 and
+# E[cos(2x)] = cos(2 mu) exp(-2 v), so E[y] = 1/2 - 1/2 cos(2 mu) exp(-2 v). Replaces the truncated Taylor series.
+# mu is clamped to [0, pi/2] as in arcsin_transform_back; without it the cosine folds back at the boundaries
+# and the mean is no longer monotone in mu.
+arcsin_expected_back <- function(mu, var) {
+  mu <- pmax(0, pmin(mu, pi / 2))
+  0.5 - 0.5 * cos(2 * mu) * exp(-2 * var)
+}
+
+
+# The square-root transformation ------------------------------------------------
+
+# Forward is defined at zero, unlike log or logit, so a bounded proportion with
+# heavy mass at exactly zero needs no epsilon fudge on the way in.
+sqrt_transform <- function(y, shift = NULL) {
+  y <- sqrt(y)
+  return(list(y = y, shift = shift))
+}
+
+# The clamp at zero is a WEAK-MONOTONICITY guard, the same role the [0, pi/2]
+# clamp plays for arcsin. z^2 is decreasing for z < 0, so without it a smaller
+# transformed value could back-transform to a LARGER rate, and a residual draw
+# that pushes z negative would fold the prediction back upward. Clamping keeps
+# the back-transform non-decreasing over the whole real line and lands it on the
+# non-negative half line. No upper bound is imposed: unlike arcsin this does not
+# constrain to [0, 1], which is immaterial for a rate averaging well under 1%.
+sqrt_transform_back <- function(y, shift = NULL) {
+  y <- pmax(0, y)
+  y <- y^2
+  return(y = y)
+}
+
+# The Logit transformation ------------------------------------------------------
+
+logit_transform <- function(y,shift=NULL) {
+  y <- log(y/(1-y))
+    return(list(y=y, shift=shift))
+}
+
+logit_transform_epsilon <- function(y,shift=NULL,epsilon=1e-7) {
+    y <- pmin(pmax(y, epsilon), 1 - epsilon)
+    y <- log(y/(1-y))
+    return(list(y=y, shift=shift))
+}
+logit_transform_back <- function(y,shift=NULL,epsilon=NULL) {
+  y <- exp(y)/(1+exp(y))
+  return(y = y)
+}
+
+# The Poisson transformation (log1p / expm1) ------------------------------------
+
+poisson_transform <- function(y, shift = NULL) {
+  y <- log1p(y)
+  return(list(y = y, shift = NULL))
+}
+
+poisson_transform_back <- function(y, shift = NULL) {
+  y <- pmax(0, expm1(y))
   return(y = y)
 }

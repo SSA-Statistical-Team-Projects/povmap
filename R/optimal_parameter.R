@@ -7,7 +7,8 @@ optimal_parameter <- function(generic_opt,
                               framework) {
 
 if (transformation != "no" && transformation != "log" &&
-      transformation != "ordernorm" && transformation != "arcsin") {
+      transformation != "ordernorm" && transformation != "arcsin"
+    && transformation != "logit") {
     # no lambda -> no estimation -> no optmimization
 
     if (transformation == "box.cox" && any(interval == "default")) {
@@ -30,7 +31,10 @@ if (transformation != "no" && transformation != "log" &&
     }
 
     # Estimation of optimal lambda parameters
-    optimal_parameter <- optimize(generic_opt,
+
+  if (!is.null(framework$nlme_method)) {
+    #EBP 
+      optimal_parameter <- optimize(generic_opt,
       fixed          = fixed,
       smp_data       = smp_data,
       smp_domains    = smp_domains,
@@ -40,6 +44,19 @@ if (transformation != "no" && transformation != "log" &&
       maximum        = FALSE
     )$minimum
   } else {
+    #ELL 
+  optimal_parameter <- optimize(generic_opt_ell,
+      fixed          = fixed,
+      smp_data       = smp_data,
+      smp_domains    = smp_domains,
+      transformation = transformation,
+      interval       = interval,
+      framework      = framework,
+      maximum        = FALSE
+  )$minimum
+        } 
+  }
+  else {
     optimal_parameter <- NULL
   }
 
@@ -65,6 +82,28 @@ generic_opt <- function(lambda,
   # Preperation to easily implement further methods here
   optimization <- if (TRUE) {
     reml(
+      fixed = fixed,
+      smp_data = smp_data,
+      smp_domains = smp_domains,
+      transformation = transformation,
+      lambda = lambda,
+      framework = framework
+    )
+  }
+  return(optimization)
+}
+
+generic_opt_ell <- function(lambda,
+                        fixed,
+                        smp_data,
+                        smp_domains,
+                        transformation,
+                        framework) {
+  
+  # Definition of optimization function for finding the optimal lambda
+  # Preperation to easily implement further methods here
+  optimization <- if (TRUE) {
+    ml_plm(
       fixed = fixed,
       smp_data = smp_data,
       smp_domains = smp_domains,
@@ -106,7 +145,15 @@ reml <- function(fixed = fixed,
         fixed = fixed,
         data = sd_transformed_data,
         random = as.formula(paste0("~ 1 | as.factor(", smp_domains, ")")),
-        method = "REML",
+        method = framework$nlme_method,
+        control = nlme::lmeControl(maxIter = framework$nlme_maxiter,
+                                   tolerance = framework$nlme_tolerance,
+                                   opt = framework$nlme_opt,
+                                   optimMethod = framework$nlme_optimmethod, 
+                                   msMaxIter=framework$nlme_msmaxiter,
+                                   msTol=framework$nlme_mstol,
+                                   returnObject = framework$nlme_returnobject 
+        ),
         keep.data = FALSE,
         weights =
           varComb(varIdent(as.formula(
@@ -119,16 +166,24 @@ reml <- function(fixed = fixed,
         fixed = fixed,
         data = sd_transformed_data,
         random = as.formula(paste0("~ 1 | as.factor(", smp_domains, ")")),
-        method = "REML",
+        method = framework$nlme_method,
+        control = nlme::lmeControl(maxIter = framework$nlme_maxiter,
+                                   tolerance = framework$nlme_tolerance,
+                                   opt = framework$nlme_opt,
+                                   optimMethod = framework$nlme_optimmethod, 
+                                   msMaxIter=framework$nlme_msmaxiter,
+                                   msTol=framework$nlme_mstol,
+                                   returnObject = framework$nlme_returnobject 
+        ),
         keep.data = FALSE
       )
     }, silent = TRUE)
 
   if (is.null(model_REML)) {
     stop(strwrap(prefix = " ", initial = "",
-                 "The likelihood does not converge. One reason could be that
-                 the interval for the estimation of an optimal transformation
-                 parameter is not appropriate. Try another interval. See also
+                 "The likelihood did not converge when estimating an nlme model to select the optimal
+                 transformation parameter. Try adjusting nlme_opt, nlme_maxiter, nlme_tolerance, 
+                 nlme_optimmethod, or nlme_returnobject when calling ebp, or using a non-adapative transformation. See also
                  help(ebp)."))
   } else {
     model_REML <- model_REML
@@ -139,3 +194,66 @@ reml <- function(fixed = fixed,
 
   return(log_likelihood)
 }
+
+ml_plm <- function(fixed = fixed,
+                 smp_data = smp_data,
+                 smp_domains = smp_domains,
+                 transformation = transformation,
+                 lambda = lambda,
+                 framework = framework) {
+  
+  sd_transformed_data <- std_data_transformation(
+    fixed = fixed,
+    smp_data = smp_data,
+    transformation =
+      transformation,
+    lambda = lambda
+  )
+  
+  model_PLM <- NULL
+  weights_arg <- NULL
+  if (!is.null(framework$weights)) {
+    weights_arg <- framework$smp_data[,framework$weights]
+}
+
+  args <- list(formula=fixed, 
+               data = sd_transformed_data, 
+               weights = weights_arg ,
+               model="random",
+               index = framework$smp_domains,
+               random.method=framework$random_method)
+  
+  try(
+    model_PLM <- do.call(plm::plm, args)
+, silent = TRUE)
+
+  if (is.null(model_PLM)) {
+    stop(strwrap(prefix = " ", initial = "",
+                 "The likelihood did not converge when estimating a random effects model to select the optimal
+                 transformation parameter. Try using a non-adapative transformation."))
+  } else {
+    model_PLM <- model_PLM
+  }
+  log_likelihood <- -.loglik_plm_re(model_PLM)[1]
+  return(log_likelihood)
+}
+
+  # taken from Stata XT manual help for xtreg, re
+  # Internal helper, not an S3 method, so that plm's own logLik method is not masked.
+  .loglik_plm_re <- function(object){
+    e=object$residuals
+    e2=object$residuals^2
+    tosum <- cbind(e2,rep(1,nobs(object)),e)
+    group <- plm::index(object)
+    sum <- aggregate(tosum,by=list(group[,1]),FUN=sum) 
+    s2e <- object$ercomp$sigma2[1]
+    s2u <- object$ercomp$sigma2[2]
+    Ti <- sum[,3]
+    term1 <- (1/s2e)*(sum[,2]-s2u/(Ti*s2u+s2e)*sum[,4]^2)
+    term2 <- log(Ti*s2u/s2e+1)+Ti*log(2*pi*s2e)
+    ll <- sum(-0.5*(term1+term2))
+    attr(ll,"df") <- nobs(object) - object$df.residual
+    attr(ll,"nobs") <- plm::nobs(object)
+    return(ll)
+  }
+  

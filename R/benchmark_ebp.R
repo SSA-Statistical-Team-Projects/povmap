@@ -76,16 +76,32 @@ benchmark_ebp_national <- function (point_estim, framework, fixed, benchmark,
     }
   }
 
+  # Alignment. The shares above come out of tapply() in sorted domain order, whereas the estimates are in the order of
+  # point_estim$ind. When the estimates carry their domain labels, the shares are matched to them BY NAME and the labels
+  # must cover the share domains exactly once (otherwise: error). Estimates without labels (the bootstrap matrix of the
+  # EBP, built in the framework's sorted domain order) are only checked for length. Before 1.0.7 a population not sorted
+  # by domain, with megb() estimates labelled in population order, gave a benchmark that missed its target.
+  pe_dom <- NULL
+  if (is.list(point_estim) && !is.null(point_estim$ind$Domain)) pe_dom <- as.character(point_estim$ind$Domain)
+  if (!is.null(pe_dom) && !is.null(names(share))) {
+    if (length(pe_dom) != length(estim[[1]]) || anyDuplicated(pe_dom) || !setequal(pe_dom, names(share)))
+      stop(sprintf(paste0("benchmark_ebp_national: the domain labels of the estimates do not cover the %d domains of the ",
+                          "population shares exactly once (%d labels, %d not among the shares)."),
+                   length(share), length(pe_dom), length(setdiff(pe_dom, names(share)))))
+    share <- unname(share[pe_dom])
+  } else if (length(share) != length(estim[[1]])) {
+    stop(sprintf("benchmark_ebp_national: %d population shares for %d estimates.", length(share), length(estim[[1]])))
+  }
 
   for(i in names(benchmark)) {
 
     if (benchmark_type == "raking") {
       EBP_bench[[i]] <- estim[[i]] + benchmark[[i]] - sum(share * estim[[i]])
-    } else if (benchmark_type == "ratio") {
+    } else if (benchmark_type == "ratio" | benchmark_type=="ratio_bound") {
       phi <- share / estim[[i]]
       EBP_bench[[i]] <- estim[[i]] + (1 / (sum(share^2 / phi))) *
         (benchmark[[i]] - sum(share * estim[[i]])) * (share / phi)
-    } else if (benchmark_type == "ratio_complement" && i == "Head_Count") {
+    } else if (benchmark_type == "ratio_complement" | (benchmark_type=="ratio_bound" & max(EBP_bench[[i]])>1)) {
       estim_complement[[i]] <- 1-estim[[i]]
       benchmark_complement[[i]] <-1-benchmark[[i]]
       EBP_bench_complement[[i]] <- estim[[i]] + (1 / (sum(share^2 / phi))) *
@@ -113,12 +129,15 @@ benchmark_ebp_national <- function (point_estim, framework, fixed, benchmark,
 benchmark_ebp_level <- function (point_estim, framework, fixed, benchmark,
                                  benchmark_type, benchmark_level) {
 
+  
+  benchmark_ <- data.frame(unique(framework$pop_data[[benchmark_level]]),
+                           as.data.frame(matrix(nrow=length(unique(framework$pop_data[[benchmark_level]])),ncol=length(benchmark))))
+  
+  names(benchmark_) <- c(benchmark_level, benchmark)
+  
+  
   if (!(is.numeric(benchmark) || is.data.frame(benchmark))) {
-    benchmark_ <- data.frame(unique(framework$pop_data[[benchmark_level]]),
-                             as.data.frame(matrix(nrow=length(unique(framework$pop_data[[benchmark_level]])),ncol=length(benchmark))))
-
-    names(benchmark_) <- c(benchmark_level, benchmark)
-
+    
     if (is.list(point_estim)) {# for point_estimation.R
 
       estim <- as.list(point_estim$ind[benchmark])
@@ -151,6 +170,7 @@ benchmark_ebp_level <- function (point_estim, framework, fixed, benchmark,
 
     } else {# for mse_estimation.R
       estim <- as.list(as.data.frame(point_estim)[benchmark])
+      
       for (i in benchmark) {# MSE - no weights in bootstrap sample
         for (j in benchmark_[[benchmark_level]]) {
           if (i == "Mean") {
@@ -236,11 +256,11 @@ benchmark_ebp_level <- function (point_estim, framework, fixed, benchmark,
           estim[[i]][estim_levels_num] +
           benchmark[[i]][benchmark[[benchmark_level]] == j] -
           sum(share * estim[[i]][estim_levels_num])
-      } else if (benchmark_type == "ratio") {
+      } else if (benchmark_type == "ratio" | benchmark_type=="mix") {
         EBP_bench[[i]][estim_levels_num] <- estim[[i]][estim_levels_num]*
           (benchmark[[i]][benchmark[[benchmark_level]] == j]/
              sum(share * estim[[i]][estim_levels_num]))
-      } else if (benchmark_type == "ratio_complement" && i == "Head_Count") {
+      } else if (benchmark_type == "ratio_complement" | (benchmark_type=="mix" & max(EBP_bench[[i]][estim_levels_num])>1)) {
         EBP_bench[[i]][estim_levels_num] <- 1-((1-estim[[i]][estim_levels_num])*
           (1-benchmark[[i]][benchmark[[benchmark_level]] == j])/
              sum(share * (1-estim[[i]][estim_levels_num])))

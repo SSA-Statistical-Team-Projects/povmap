@@ -13,26 +13,20 @@
 
 Reml <- function(interval, direct, x, vardir, areanumber) {
   A.reml <- function(interval, direct, x, vardir, areanumber) {
-    psi <- matrix(c(vardir), areanumber, 1)
-    Y <- matrix(c(direct), areanumber, 1)
+    # V = sigma.u * I + diag(vardir) is diagonal: the same likelihood without n x n matrices
+    d <- interval[1] + c(vardir)
+    w <- 1 / d
+    Y <- c(direct)
     X <- x
-    Z.area <- diag(1, areanumber)
-    sigma.u_log <- interval[1]
-    I <- diag(1, areanumber)
-    # V is the variance covariance matrix
-    V <- sigma.u_log * Z.area %*% t(Z.area) + I * psi[, 1]
-    Vi <- solve(V)
-    Xt <- t(X)
-    XVi <- Xt %*% Vi
-    Q <- solve(XVi %*% X)
-    P <- Vi - (Vi %*% X %*% Q %*% XVi)
-
-    ee <- eigen(V)
-    -(areanumber / 2) * log(2 * pi) - 0.5 * sum(log(ee$value)) - (0.5) *
-      log(det(t(X) %*% Vi %*% X)) - (0.5) * t(Y) %*% P %*% Y
+    XtVX <- crossprod(X, X * w)
+    Q <- solve(XtVX)
+    Xy <- crossprod(X, w * Y)
+    quad <- sum(w * Y^2) - sum(Xy * (Q %*% Xy))
+    -(areanumber / 2) * log(2 * pi) - 0.5 * sum(log(d)) - (0.5) *
+      log(det(XtVX)) - (0.5) * quad
   }
   ottimo <- optimize(A.reml, interval,
-    maximum = TRUE,
+    maximum = TRUE, tol = getOption("povmap.fh_optimize_tol", 1e-10),
     vardir = vardir, areanumber = areanumber,
     direct = direct, x = x
   )
@@ -247,27 +241,20 @@ AMPL_YL <- function(interval, direct, x, vardir, areanumber) {
 
 MPL <- function(interval, direct, x, vardir, areanumber) {
   ML <- function(interval, direct, x, vardir, areanumber) {
-    psi <- matrix(c(vardir), areanumber, 1)
-    Y <- matrix(c(direct), areanumber, 1)
+    # V = sigma.u * I + diag(vardir) is diagonal: the same likelihood without n x n matrices
+    d <- interval[1] + c(vardir)
+    w <- 1 / d
+    Y <- c(direct)
     X <- x
-    Z.area <- diag(1, areanumber)
-    sigma.u_log <- interval[1]
-    I <- diag(1, areanumber)
-    # V is the variance covariance matrix
-    V <- sigma.u_log * Z.area %*% t(Z.area) + I * psi[, 1]
-    Vi <- solve(V)
-    Xt <- t(X)
-    XVi <- Xt %*% Vi
-    Q <- solve(XVi %*% X)
-    P <- Vi - (Vi %*% X %*% Q %*% XVi)
-
-    ee <- eigen(V)
-    -(areanumber / 2) * log(2 * pi) - 0.5 * sum(log(ee$value)) -
-      (0.5) * t(Y) %*% P %*% Y
+    XtVX <- crossprod(X, X * w)
+    Q <- solve(XtVX)
+    Xy <- crossprod(X, w * Y)
+    quad <- sum(w * Y^2) - sum(Xy * (Q %*% Xy))
+    -(areanumber / 2) * log(2 * pi) - 0.5 * sum(log(d)) - (0.5) * quad
   }
 
   ottimo <- optimize(ML, interval,
-    maximum = TRUE,
+    maximum = TRUE, tol = getOption("povmap.fh_optimize_tol", 1e-10),
     vardir = vardir, areanumber = areanumber,
     direct = direct, x = x
   )

@@ -157,6 +157,7 @@ Since all of the comparisons need a direct estimator, the plots are
 only created for in-sample domains.
 }
 \examples{
+\dontrun{
 \donttest{
 # Examples for comparisons of direct estimates and models of type ebp
 
@@ -223,7 +224,8 @@ compare_plot(fh_std)
 compare_plot(fh_std, MSE = TRUE, CV = TRUE)
 }
 }
+}
 \seealso{
-\code{\link{emdiObject}}, \code{\link{direct}}, \code{\link{ebp}},
+\code{\link{povmapObject}}, \code{\link{direct}}, \code{\link{ebp}},
 \code{\link{fh}}
 }

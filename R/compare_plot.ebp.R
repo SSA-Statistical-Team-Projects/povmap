@@ -99,14 +99,14 @@ compare_plot_ebp <- function(model, direct, indicator = "all", MSE = FALSE,
   value <- NULL
   Method <- NULL
 
-  ind_direct <- point_emdi(object = direct, indicator = indicator)$ind
+  ind_direct <- point_povmap(object = direct, indicator = indicator)$ind
   selected_direct <- colnames(ind_direct)[-1]
   colnames(ind_direct) <- c(
     "Domain",
     paste0(colnames(ind_direct)[-1], "_Direct")
   )
 
-  ind_model <- point_emdi(object = model, indicator = indicator)$ind
+  ind_model <- point_povmap(object = model, indicator = indicator)$ind
   selected_model <- colnames(ind_model)[-1]
   colnames(ind_model) <- c("Domain", paste0(colnames(ind_model)[-1], "_Model"))
   smp_size <- (table(direct$framework$smp_domains_vec))

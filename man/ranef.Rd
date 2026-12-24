@@ -2,8 +2,8 @@
 % Please edit documentation in R/nlme_methods.R
 \name{ranef}
 \alias{ranef}
-\alias{random.effects}
 \alias{ranef.ebp}
+\alias{random.effects}
 \alias{random.effects.ebp}
 \alias{ranef.fh}
 \alias{random.effects.fh}

@@ -2,8 +2,8 @@
 % Please edit documentation in R/nlme_methods.R
 \name{fixef}
 \alias{fixef}
-\alias{fixed.effects}
 \alias{fixef.ebp}
+\alias{fixed.effects}
 \alias{fixed.effects.ebp}
 \alias{fixef.fh}
 \alias{fixed.effects.fh}
@@ -11,11 +11,11 @@
 \usage{
 \method{fixef}{ebp}(object, ...)
 
-\method{fixed.effects}{ebp}(object, ...)
+\method{fixed}{effects.ebp}(object, ...)
 
 \method{fixef}{fh}(object, ...)
 
-\method{fixed.effects}{fh}(object, ...)
+\method{fixed}{effects.fh}(object, ...)
 }
 \arguments{
 \item{object}{an object of type "emdi", depending on the used method either

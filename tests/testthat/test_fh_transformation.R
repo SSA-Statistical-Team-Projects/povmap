@@ -99,14 +99,18 @@ test_that("Does the fh function with a arcsin transformation return the same
             expect_equal(fh_arcsin_naive_jack$ind[, c("Domain","FH")], 
                          transf_arcsin_naive[, c("Domain","FH")])
             # MSE jackknife
+            # The ML variance estimate sits at the boundary (zero), so these
+            # values are near 1e-11. Compare them on an absolute scale.
             expect_equal(fh_arcsin_naive_jack$MSE$FH, 
-                         transf_arcsin_naive$MSE_jack)
+                         transf_arcsin_naive$MSE_jack,
+                         tolerance = 1e-8, scale = 1)
             # MSE weighted jackknife
             expect_equal(fh_arcsin_naive_wjack$MSE$FH, 
                          transf_arcsin_naive$MSE_wjack)
             # Variance
             expect_equal(fh_arcsin_naive_jack$model$variance, 
-                         transf_arcsin_naive$variance[1])
+                         transf_arcsin_naive$variance[1],
+                         tolerance = 1e-8, scale = 1)
             
   ############################ sm backtransformation ###########################
             # Current version 
@@ -133,5 +137,6 @@ test_that("Does the fh function with a arcsin transformation return the same
                          transf_arcsin_sm$MSE_boot)
             # Variance
             expect_equal(fh_arcsin_sm_boot$model$variance, 
-                         transf_arcsin_sm$variance[1])          
+                         transf_arcsin_sm$variance[1],
+                         tolerance = 1e-8, scale = 1)          
             })

@@ -91,7 +91,7 @@ step.default <- function(object, ...) stats::step(object, ...)
 #' Marhuenda, Y., Morales, D. and Pardo, M.C. (2014). Information criteria for
 #' Fay-Herriot model selection. Computational Statistics and Data Analysis 70,
 #' 268-280.
-#' @seealso \code{\link{emdiObject}}, \code{\link{fh}}
+#' @seealso \code{\link{povmapObject}}, \code{\link{fh}}
 #' @examples
 #' \donttest{
 #' # Loading data - population and sample data

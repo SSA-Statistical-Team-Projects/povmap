@@ -24,3 +24,9 @@ Spielplatz/RepLib
 ~$excel_output.xlsx
 fh_std_output.xlsx
 
+inst/doc
+
+.claude
+src/*.o
+src/*.so
+src/*.dll

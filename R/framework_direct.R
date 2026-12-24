@@ -9,7 +9,7 @@ framework_dir <- function(y, smp_data, smp_domains, weights,
     if (!is.null(weights)) {
       indices <- indices & !is.na(smp_data[weights])
     }
-    smp_data <- smp_data[indices, ]
+    smp_data <- smp_data[as.vector(indices), ]
   } else if (any(is.na(smp_data[y]))) {
     warning(strwrap(prefix = " ", initial = "",
                     "There are NA-Values in the target variable and na.rm is
@@ -202,6 +202,8 @@ wtd.quantile <- function(x, weights = NULL, probs = NULL) {
   if (is.null(weights)) {
     rw <- seq_len(n) / n
   } else {
+    ## A domain whose weights are all zero has no quantiles (ebp allows zero population weights).
+    if (!(sum(weights) > 0)) return(rep(NA_real_, length(probs)))
     rw <- cumsum(weights) / sum(weights)
   }
   q <- vapply(probs, function(p) {

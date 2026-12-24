@@ -264,12 +264,7 @@ arcsin_bc <- function(framework, mu, var) {
       mu_dri <- mu[i]
       var_dri <- as.numeric(var[i])
 
-      int_value <- c(int_value, integrate(integrand,
-        lower = 0,
-        upper = pi / 2,
-        mu_dri,
-        sqrt(var_dri)
-      )$value)
+      int_value <- c(int_value, arcsin_bc_value(mu_dri, sqrt(var_dri)))
     } else {
       # Naive backtransformation for out-of-sample domains
       int_value <- c(int_value, (sin(mu[i]))^2)
@@ -282,4 +277,24 @@ arcsin_bc <- function(framework, mu, var) {
 
 integrand <- function(x, mean, sd) {
   sin(x)^2 * dnorm(x, mean = mean, sd = sd)
+}
+
+# Bias-corrected back-transformation value E[sin(X)^2] for X ~ N(mu, sd^2) on (0, pi/2).
+# integrate() over the whole range returns 0 without a warning once sd is small (about
+# 1e-3 or less), because the peak falls between its nodes, and stops with "the integral is
+# probably divergent" at sd = 0. Here: sd below 1e-6 uses the limit sin(mu)^2 (the difference
+# to the integral is of order sd^2), every other sd integrates over mu +/- 12 sd clipped to
+# (0, pi/2), with rel.tol 1e-10 (the default 1.2e-4 is itself an error of that size).
+arcsin_bc_value <- function(mu, sd) {
+  if (!is.finite(sd) || sd < 1e-6) {
+    return(sin(mu)^2)
+  }
+  lo <- max(0, mu - 12 * sd)
+  hi <- min(pi / 2, mu + 12 * sd)
+  if (hi <= lo) {
+    return(0)
+  }
+  integrate(integrand, lower = lo, upper = hi, mu, sd,
+    rel.tol = 1e-10, abs.tol = 1e-13, subdivisions = 200L
+  )$value
 }

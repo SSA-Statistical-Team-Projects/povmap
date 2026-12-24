@@ -117,5 +117,5 @@ Fay-Herriot model selection. Computational Statistics and Data Analysis 70,
 \seealso{
 \code{\link[stats]{step}}
 
-\code{\link{emdiObject}}, \code{\link{fh}}
+\code{\link{povmapObject}}, \code{\link{fh}}
 }

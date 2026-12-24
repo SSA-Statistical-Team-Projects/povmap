@@ -7,6 +7,7 @@ direct_variance <- function(direct_estimator,
                             design,
                             indicator,
                             HT,
+                            HTmethod, 
                             bootType,
                             B = B,
                             seed,
@@ -21,16 +22,16 @@ direct_variance <- function(direct_estimator,
 
   # Specification for y, is different to the calculation of value
   y <- smp_data[, y]
-  y <- as.numeric(as.integer(y))
+  y <- as.numeric(y)
   n <- length(y)
 
   # needs to be specified here again due to the different specification of y and
   # thus n
   haveWeights <- !is.null(weights)
   if (!is.null(weights))
-    weights <- smp_data[, weights]
+    weights_vec <- smp_data[, weights]
   if (is.null(weights)) {
-    weights <- rep.int(1, n)
+    weights_vec <- rep.int(1, n)
   }
 
   # not sure how to use design but I also didnt know if we want to delete it
@@ -59,7 +60,7 @@ direct_variance <- function(direct_estimator,
     if (!is.numeric(X_calib))
       stop("'X_calib' must be a numeric matrix")
     if (is.null(totals)) {
-      totals <- apply(X_calib, 2, function(i) sum(i * weights))
+      totals <- apply(X_calib, 2, function(i) sum(i * weights_vec))
     }
     if (!is.numeric(totals))
       stop("'totals' must be of type numeric")
@@ -70,35 +71,57 @@ direct_variance <- function(direct_estimator,
 
   # Define part of data set that is used in the functions for calibration
   smp_data <- data.frame(y = y)
-  smp_data$weight <- weights
+  smp_data$weight <- weights_vec
   smp_data$Domain <- smp_domains
 
   # separate code for HT estimation
   if (HT == TRUE) {
 
-    domain_var <- function(df) {
-      tosum <- df[,2] * (df[,2]-1) * df[,1]^2
-      return(sum(df[,2])^-2 * sum(tosum))
+    # The Horvitz-Thompson variance is applied to the linearized variable of
+    # the domain ratio estimator. For means and rates this is the household
+    # variable centered on the domain mean, divided by the sum of weights in
+    # the domain. Without the centering, the formula estimates the variance of
+    # an estimated total and greatly overstates the variance of a mean.
+    if (inherits(threshold, "function")) {
+      threshold <- threshold(smp_data$y, smp_data$weight)
     }
-
-    if (indicator_name == "Mean") {
-      smp_data$indicator <- smp_data$y
-    }
-    else if (indicator_name == "Head_Count") {
-      smp_data$indicator <- as.integer(smp_data$y < threshold)
-    }
-    else {
+    x_lin <- dir_linear_variable(indicator_name, smp_data$y, threshold)
+    if (!is.null(x_lin)) {
+      dom <- as.character(smp_data$Domain)
+      xbar <- (tapply(smp_data$weight * x_lin, dom, sum) /
+                 tapply(smp_data$weight, dom, sum))[dom]
+      smp_data$indicator <- as.vector(x_lin - xbar)
+    } else if (indicator_name == "Gini") {
+      sumweight <- sum(smp_data$weight)
+      sumwy <- sum(smp_data$weight*smp_data$y)
+      smp_data$indicator <-  ((2*smp_data$y*sumweight-smp_data$y*smp_data$weight)/sumwy)-1
+    } else {
       smp_data$indicator <- NA
     }
 
-    var <- as.vector(by(data = smp_data[c("indicator","weight")],
-                        INDICES = smp_data$Domain,
-                        FUN = domain_var))
-
+    idx_by_dom <- split(seq_len(nrow(smp_data)), smp_data$Domain)[as.character(rs)]
+    if (anyNA(smp_data$indicator)) {
+      var <- rep(NA, length(rs))
+    } else if (HTmethod == "Simple") {
+      # var = sum(w)^-2 * sum(w * (w - 1) * z^2)
+      var <- vapply(idx_by_dom, function(i) {
+        w <- smp_data$weight[i]
+        z <- smp_data$indicator[i]
+        sum(w * (w - 1) * z^2) / sum(w)^2
+      }, numeric(1))
+    } else {
+      var <- vapply(idx_by_dom, function(i) {
+        w <- smp_data$weight[i]
+        v <- suppressMessages(approx_var_est(y = smp_data$indicator[i],
+                                             pik = 1 / w,
+                                             method = HTmethod))
+        v / sum(w)^2
+      }, numeric(1))
+    }
+    var <- unname(var)
     varByDomain <- data.frame(Domain = rs, var = var)
-    indicator$varMethod <- "HT"
+    indicator$varMethod <- paste0("HT_",HTmethod)
   }
-
   else {
 
     # set seed for bootstrap

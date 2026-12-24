@@ -212,6 +212,9 @@ ebp_reportdescriptives <- function(model,
 
 
 
+
+
+
 #' Perform test for difference between survey and census means
 #'
 #' This function computes weighted means of the same set of variables within the
@@ -348,8 +351,22 @@ ebp_reportcoef_table <- function(model,
   colnames(varname_dt) <- "Variable"
 
   coef_dt <- as.data.frame(coef(summary(model$model)))
+ 
+  
+  colnames(coef_dt)[colnames(coef_dt) %in% c("Pr(>|z|)", "Estimate","Std. Error")] <-
+    c("p-value", "Value","Std.Error")
+  
+  if (!is.null(model$call$weights_type)) {
+  if (model$call$weights_type=="Guadarrama" | model$call$weights_type=="hybrid") {
+    updated_betas <- as.data.frame(model$model_par$betas)
+    coef_dt[,1] <- updated_betas
+  }
+  }
+  
+  
   coef_dt <- cbind(varname_dt, coef_dt)
-
+  
+  
   coef_dt$Sig <- ifelse(coef_dt$`p-value` < 0.001, "***",
                         ifelse(coef_dt$`p-value` < 0.05 &
                                  coef_dt$`p-value` >= 0.001, "**",
@@ -364,15 +381,27 @@ ebp_reportcoef_table <- function(model,
                              signif(coef_dt$Std.Error, 2),
                              specify_decimal(coef_dt$Std.Error, decimals))
 
+  if (!is.null(model$call$weights_type)) {
+  if (model$call$weights_type!="Guadarrama" & model$call$weights_type!="hybrid") {
   coef_dt$Value <- paste0(coef_dt$Value, coef_dt$Sig)
-
+  }
+  }
+  
   colnames(coef_dt)[colnames(coef_dt) %in% c("Value", "StdError")] <-
     c("coeff", "std_error")
 
   rownames(coef_dt) <- seq(nrow(coef_dt))
-
-  return(coef_dt[, c("Variable", "coeff", "std_error")])
-
+  if (!is.null(model$call$weights_type)) {
+  if (model$call$weights_type!="Guadarrama" & model$call$weights_type!="hybrid") {
+    return(coef_dt[, c("Variable", "coeff", "std_error")])
+  }
+  else {
+    return(coef_dt[, c("Variable", "coeff")])
+  }
+  } # close non-null weight type 
+  else {
+    return(coef_dt[, c("Variable", "coeff")])
+  }
 }
 
 #' Produce EBP Head Count Population/Rate by Rank
@@ -607,6 +636,7 @@ ebp_compute_cv <- function(model,
                                    weights = model$call$weights,
                                    design = designvar, threshold = threshold,
                                    var = TRUE, boot_type = boot_type,
+                                   var_method = "bootstrap",
                                    X_calib = calibmatrix, totals = NULL,
                                    na.rm = TRUE, B = B)
 
@@ -665,7 +695,8 @@ ebp_compute_cv <- function(model,
                                  smp_data = model$framework$smp_data,
                                  smp_domains = model$framework$smp_domains,
                                  design = designvar, weights = model$call$weights,
-                                 threshold = threshold, var = TRUE, B = B)
+                                 threshold = threshold, var = TRUE, B = B,
+                                 var_method = "bootstrap")
 
   direct_naive <-
     data.frame(Domain = direct_naive$ind$Domain,

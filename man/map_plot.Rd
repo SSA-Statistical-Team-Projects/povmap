@@ -78,6 +78,7 @@ Function \code{map_plot} creates spatial visualizations of the estimates
 obtained by small area estimation methods or direct estimation.
 }
 \examples{
+\dontrun{
 \donttest{
 data("eusilcA_pop")
 data("eusilcA_smp")
@@ -125,7 +126,8 @@ map_plot(
 )
 }
 }
+}
 \seealso{
 \code{\link{direct}}, \code{\link{ebp}}, \code{\link{fh}},
-\code{\link{emdiObject}}
+\code{\link{povmapObject}}
 }

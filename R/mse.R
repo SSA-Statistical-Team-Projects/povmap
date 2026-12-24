@@ -591,9 +591,7 @@ boot_arcsin_2 <- function(sigmau2, vardir, combined_data, framework,
             mu_dri - 100 * sqrt(Var_dri)
           )
 
-          int_value <- c(int_value, integrate(integrand,
-            lower = 0, upper = pi / 2
-          )$value)
+          int_value <- c(int_value, arcsin_bc_value(mu_dri, sqrt(Var_dri)))
         } else {
           int_value <- c(int_value, (sin(est_value_boot_trans[i]))^2)
         }

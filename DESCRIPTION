@@ -1,9 +1,8 @@
 Package: povmap
 Title: Extension to the 'emdi' Package
-Version: 1.0.1
-Date: 2024-01-18
-Authors@R: c(person("Ifeanyi", "Edochie", role=c("aut", "cre"), email = "iedochie@worldbank.org"),
-  person("David", "Newhouse", role="aut", email = "dnewhouse@worldbank.org"), 
+Version: 1.0.8.9049
+Authors@R: c(person("Ifeanyi", "Edochie", role="aut", email = "iedochie@worldbank.org"),
+  person("David", "Newhouse", role=c("aut", "cre"), email = "dnewhouse@worldbank.org"), 
   person("Nora", "Würz", role="aut", email = "nora.wuerz@uni-bamberg.de"), 
   person("Timo", "Schmid", role="aut", email = "timo.schmid@fu-berlin.de"))
 Description: The R package 'povmap' supports small area estimation of means and 
@@ -21,8 +20,9 @@ URL: https://github.com/SSA-Statistical-Team-Projects/povmap
 LazyData: true
 Encoding: UTF-8
 Copyright: inst/COPYRIGHTS
-RoxygenNote: 7.3.2
+RoxygenNote: 7.3.3
 Imports:
+    Rcpp,
     nlme,
     moments,
     ggplot2,
@@ -30,6 +30,7 @@ Imports:
     gridExtra,
     openxlsx,
     reshape2,
+    splines,
     stats,
     stringr,
     parallelMap,
@@ -43,11 +44,40 @@ Imports:
     spdep,
     bestNormalize,
     survey,
-    sf
+    sf,
+    FNN,
+    plm,
+    data.table,
+    UPSvarApprox,
+    pracma,
+    lmeInfo,
+    xgboost,
+    checkmate,
+    dplyr,
+    furrr,
+    future,
+    lme4,
+    purrr,
+    doRNG,
+    collapse,
+    jsonlite,
+    doParallel,
+    doSNOW,
+    foreach,
+    rlang
+LinkingTo:
+    Rcpp
 Suggests:
+    fastmegb (>= 0.1.0),
     testthat,
+    sae,
     R.rsp,
     simFrame,
     laeken,
-    graphics
+    graphics,
+    lightgbm,
+    mixtools,
+    withr
 VignetteBuilder: R.rsp
+Remotes:
+    worldbank/fastmegb

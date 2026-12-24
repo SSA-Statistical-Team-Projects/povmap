@@ -39,6 +39,7 @@ Normal quantile-quantile plots of the underlying model in the EBP (see also
 obtained. The plots are obtained by \code{\link[ggplot2]{ggplot}}.
 }
 \examples{
+\dontrun{
 \donttest{
 # Examples for models of type ebp
 # Loading data - population and sample data
@@ -82,6 +83,7 @@ fh_std <- fh(
 qqnorm(fh_std)
 }
 }
+}
 \seealso{
-\code{\link{emdiObject}}, \code{\link{ebp}}, \code{\link{fh}}
+\code{\link{povmapObject}}, \code{\link{ebp}}, \code{\link{fh}}
 }

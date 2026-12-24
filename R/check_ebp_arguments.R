@@ -2,8 +2,20 @@
 # ebp function.
 
 
+# The sample may contain only domains that are in the population. Run on the data the model uses, after rows with
+# missing values are dropped.
+ebp_check_domains <- function(pop_data, pop_domains, smp_data, smp_domains) {
+  out <- setdiff(unique(as.character(smp_data[[smp_domains]])), unique(as.character(pop_data[[pop_domains]])))
+  if (length(out)) {
+    stop(strwrap(prefix = " ", initial = "",
+                 paste0("The sample data contains domains that are not contained in the population data (after rows
+                 with missing values are removed): ", paste(utils::head(out, 5), collapse = ", "),
+                        if (length(out) > 5) ", ..." else "", ".")), call. = FALSE)
+  }
+}
+
 # Function called in ebp
-ebp_check1 <- function(fixed, pop_data, pop_domains, smp_data, smp_domains, L) {
+ebp_check1 <- function(fixed, pop_data, pop_domains, smp_data, smp_domains, L,transformation, na.rm = FALSE) {
   if (is.null(fixed) || !inherits(fixed, "formula")) {
     stop("Fixed must be a formula object. See also help(ebp).")
   }
@@ -32,24 +44,34 @@ ebp_check1 <- function(fixed, pop_data, pop_domains, smp_data, smp_domains, L) {
                  also help(ebp)."))
   }
 
-  if (!is.numeric(L) || length(L) != 1 || L < 1) {
+  if (!is.numeric(L) || length(L) != 1 || L < 0) {
     stop(strwrap(prefix = " ", initial = "",
                  "L needs to be a single value, interpreted as an integer,
                  determining the number of Monte-Carlo simulations. The value
-                 must be at least 1. See also help(ebp)."))
+                 must be at least 0. See also help(ebp)."))
   }
-  if (!all(unique(as.character(smp_data[[smp_domains]])) %in%
+
+  ## With na.rm = TRUE the rows with missing values are dropped first, and framework_ebp() runs this check on the rows
+  ## that remain (ebp_check_domains()), so a sample row that na.rm drops anyway does not stop the call here.
+  if (!isTRUE(na.rm) && !all(unique(as.character(smp_data[[smp_domains]])) %in%
     unique(as.character(pop_data[[pop_domains]])))) {
     stop(strwrap(prefix = " ", initial = "",
                 "The sample data contains domains that are not contained in the
                 population data."))
   }
+
+
+  if (transformation=="arcsin" & (min(smp_data[,as.character(fixed[[2]])],na.rm=T)<0 | max(smp_data[,as.character(fixed[[2]])],na.rm=T)>1))  {
+    stop("The dependent variable must be between zero and one when using the arcsin transformation")
+  }
+
+
 }
 
 ebp_check2 <- function(threshold, transformation, interval, MSE, boot_type, B,
-                       custom_indicator, cpus, seed, na.rm, weights,
+                       L, custom_indicator, cpus, seed, na.rm, weights,
                        pop_weights, weights_type, benchmark, benchmark_type,
-                       benchmark_level, benchmark_weights) {
+                       benchmark_level, benchmark_weights, MSE_pop_weights, smp_subdomains=NULL, pop_subdomains=NULL) {
 
 
   if (!is.null(threshold) && !(is.numeric(threshold) &&
@@ -70,12 +92,27 @@ ebp_check2 <- function(threshold, transformation, interval, MSE, boot_type, B,
   if (is.null(transformation) || !(transformation == "box.cox" ||
     transformation == "log" || transformation == "dual" ||
     transformation == "log.shift" || transformation == "no" ||
-    transformation == "ordernorm" || transformation == "arcsin")) {
+    transformation == "ordernorm" || transformation == "arcsin" || transformation == "logit"))  {
     stop(strwrap(prefix = " ", initial = "",
-                 "The seven options for transformation are ''no'', ''log'',
-                 ''box.cox'', ''dual'', ''log.shift'', ''ordernorm'',
-                 ''arcsin''."))
+                 "The eight options for transformation are no', log,
+                 'box.cox', dual', log.shift', 'ordernorm',
+                 'arcsin', and 'logit'."))
   }
+
+
+  if (L==0 && !(transformation == "no" || transformation == "arcsin" | transformation=="log" | transformation == "log.shift")) {
+    stop(strwrap(prefix = " ", initial = "",
+                 "Analytic calculations not supported with transformations other than log, log shift, and arcsin at this time"))
+  }
+
+
+  if (!is.null(MSE_pop_weights) && !(transformation == "no" || transformation == "arcsin" | transformation=="log" | transformation == "log.shift")) {
+    stop(strwrap(prefix = " ", initial = "",
+                 "MSE population weights not supported with transformations other than log, log shift, and arcsin at this time"))
+  }
+
+
+
   if (any(interval != "default") & (!is.vector(interval, mode = "numeric") ||
     length(interval) != 2 || !(interval[1] < interval[2]))) {
     stop(strwrap(prefix = " ", initial = "",
@@ -166,31 +203,47 @@ ebp_check2 <- function(threshold, transformation, interval, MSE, boot_type, B,
                  specifying the variable name of a numeric variable indicating
                  weights in the sample data. See also help(ebp)."))
   }
-  if (!is.null(weights) && weights_type == "Guadarrama" &&
+
+  if (is.null(weights_type)) {
+    weights_type <- "Guadarrama-Null"
+  }
+  if (!is.null(weights) && (weights_type == "Guadarrama" | weights_type == "Guadarrama-Null") &&
       !(transformation == "log" || transformation == "no" ||
         transformation == "ordernorm")) {
     stop(strwrap(prefix = " ", initial = "",
                  "Weighted ebp with weights_type == 'Guadarrama' can only be
                  used without transformation or the log-transformation."))
   }
-  if (!is.null(weights) && isTRUE(MSE) && boot_type == "wild") {
+
+
+  if (!is.null(weights) && (weights_type == "Guadarrama" | weights_type == "Guadarrama-Null") &&
+      (!is.null(smp_subdomains) && (!is.null(pop_subdomains)))) {
     stop(strwrap(prefix = " ", initial = "",
-                 "The weighted version of ebp is only available with the
-                 ''parametric'' bootstrap."))
+                 "Two-fold nested error model may only only be used with nlme or hybrid weights"))
   }
 
-  if (is.null(weights) &&
-      (weights_type == "nlme" || weights_type == "nlme_lambda")) {
+  if (weights_type=="Guadarrama-Null") {
+    weights_type <- NULL
+  }
+
+  #if (!is.null(weights) && isTRUE(MSE) && boot_type == "wild") {
+  #  stop(strwrap(prefix = " ", initial = "",
+  #               "The weighted version of ebp is only available with the
+  #               ''parametric'' bootstrap."))
+  #}
+
+  if (is.null(weights) &!is.null(weights_type)) {
     stop(strwrap(prefix = " ", initial = "",
                   paste0("If you want to use the survey weights with weighting
                          type ", weights_type, " please provide the name of a
                          numeric variable indicating weights in the sample data
                          to the argument weights.")))
   }
-  if (!weights_type %in% c("nlme", "Guadarrama", "nlme_lambda")) {
+  if (!is.null(weights_type)) {
+  if (!weights_type %in% c("nlme", "Guadarrama", "nlme_lambda","hybrid","hybrid2","gls")) {
     stop(strwrap(prefix = " ", initial = "",
-                 "The three options for types of survey weights are
-                 ''Guadarrama'', ''nlme'', ''nlme_lambda''."))
+                 "The options for types of survey weights are
+                 ''gls'', ''hybrid'',''hybrid2'', ''Guadarrama'', ''nlme'', and ''nlme_lambda''"))
   }
   if (transformation %in% c("no", "log", "ordernorm") &&
       weights_type == "nlme_lambda") {
@@ -201,6 +254,7 @@ ebp_check2 <- function(threshold, transformation, interval, MSE, boot_type, B,
                         transformation ('box.cox', 'dual', 'log.shift') in
                         agrument transformation or use weights_type = 'nlme'
                         to use nlme weights for the estimation.")))
+  }
   }
   if (is.character(pop_weights) && length(pop_weights) != 1 ||
       !is.character(pop_weights) && !is.null(pop_weights)) {
@@ -354,18 +408,20 @@ ebp_check2 <- function(threshold, transformation, interval, MSE, boot_type, B,
       }
     }
   }
-  if (benchmark_type != "ratio" && benchmark_type != "raking" && benchmark_type != "ratio_complement") {
+  if (benchmark_type != "ratio" && benchmark_type != "raking" && benchmark_type != "ratio_complement" && benchmark_type != "ratio_bound") {
       stop(strwrap(prefix = " ", initial = "",
                    "The benchmark version of ebp is only available with
-                   'raking', 'ratio', and 'ratio_complement'."))
+                   'raking', 'ratio', 'ratio_complement', and 'ratio_bound'."))
   }
-  
-  if (benchmark_type == "ratio_complement" && (names(benchmark)[-1] %in% "Head_Count") && max(benchmark[["Head_Count"]])>1) {
+
+  if (benchmark_type == "ratio_complement" && is.data.frame(benchmark))  {
+    if (max(benchmark[["Head_Count"]])>1 | max(benchmark[["Mean"]])>1) {
     stop(strwrap(prefix = " ", initial = "",
-                 "When benchmarking the headcount rate with ratio_complement, the target values must lie between 0 and 1."))
-  }
-  
-  
+                 "When benchmarking with ratio_complement, the target values must lie between 0 and 1."))
+    }
+}
+
+
     if (is.null(benchmark) && benchmark_type != "ratio") {
       stop(strwrap(prefix = " ", initial = "",
                    "A benchmark type is provided, but no benchmark value.
@@ -376,15 +432,15 @@ ebp_check2 <- function(threshold, transformation, interval, MSE, boot_type, B,
 
 
 # Functions called in notation
-fw_check1 <- function(pop_data, mod_vars, pop_domains, smp_data, fixed,
-                      smp_domains, aggregate_to, threshold, weights,
+fw_check1 <- function(pop_data, mod_vars, pop_domains, pop_subdomains=pop_subdomains,smp_data, fixed,
+                      smp_domains, smp_subdomains=NULL, aggregate_to, threshold, weights,
                       pop_weights, benchmark_level, benchmark_weights,
                       weights_type, rescale_weights) {
 
   if (!all(mod_vars %in% colnames(pop_data))) {
     stop(strwrap(prefix = " ", initial = "",
                  paste0("Variable ",
-                        mod_vars[which(!(mod_vars %in% colnames(smp_data)))],
+                        mod_vars[(which(!mod_vars %in% colnames(pop_data)))],
                         " is not contained in pop_data. Please provide valid
                         variable names for the explanatory variables."
     )))
@@ -409,6 +465,15 @@ fw_check1 <- function(pop_data, mod_vars, pop_domains, smp_data, fixed,
                         in smp_data. Please provide valid variable name for
                         smp_domains.")))
   }
+
+  if (!is.null(smp_subdomains)) {
+   if (length(unique(smp_data[,smp_subdomains])) != nrow(unique(smp_data[c(smp_subdomains,smp_domains)]))) {
+     stop(strwrap(prefix = " ", initial = "",
+                  paste0("The subdomain identifier ", smp_subdomains, " cannot refer to multiple domains ",smp_domains," in smp_data.
+                         Please provide a subdomain identifier that takes on different values for each domain. ")))
+   }
+  }
+
   if (!((as.character(fixed[2])) %in% colnames(smp_data))) {
     stop(strwrap(prefix = " ", initial = "",
                  paste0("Variable ", as.character(fixed[2]), " is not contained
@@ -484,11 +549,22 @@ fw_check1 <- function(pop_data, mod_vars, pop_domains, smp_data, fixed,
     }
   }
   if (is.character(pop_weights)) {
-    if (!all(pop_data[[pop_weights]] > 0)) {
+    ## Zero weights are allowed: such a household is simulated like any other but does not count in the indicators.
+    ## This is how an aggregation over a subset of the census (for example households with observed income) is set
+    ## up without changing the census, and so without changing the random draws.
+    if (!all(pop_data[[pop_weights]] >= 0, na.rm = TRUE)) {
       stop(strwrap(prefix = " ", initial = "",
-                   paste0("Negative or zero weights are included in ",
-                          pop_weights, " Please remove obersvations with weight
-                          values less than or equal to zero.")))
+                   paste0("Negative weights are included in ",
+                          pop_weights, ". Please remove observations with weight
+                          values less than zero.")))
+    }
+    if (all(pop_data[[pop_weights]] == 0, na.rm = TRUE)) {
+      stop(paste0("All weights in ", pop_weights, " are zero."))
+    }
+    wsum <- tapply(pop_data[[pop_weights]], pop_data[[pop_domains]], sum, na.rm = TRUE)
+    if (any(wsum == 0, na.rm = TRUE)) {
+      warning(sum(wsum == 0, na.rm = TRUE), " domain(s) have only zero weights in ", pop_weights,
+              ". Their indicators are not defined and are returned as NaN.", call. = FALSE)
     }
   }
 
@@ -543,6 +619,13 @@ fw_check2 <- function(pop_domains, pop_domains_vec, smp_domains,
                         ordered factor are considered to be the same class).
                         See also help(ebp).")))
   }
+  if (!all(smp_domains_vec %in% pop_domains_vec)) {
+    stop(strwrap(prefix = " ", initial = "",
+                 paste0(smp_domains, " in the sample data contains values not contained in the population domains ", pop_domains,
+                        ". All sample domains must also be contained in the population dataframe")))
+  }
+
+
 }
 
 fw_check3 <- function(obs_dom, dist_obs_dom, pop_domains, smp_domains) {
