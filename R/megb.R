@@ -353,9 +353,10 @@
 #'   and 1, and the spread of an income grows with its level, so one common variance makes the MSE too
 #'   large where the prediction is low and too small where it is high. The variances are
 #'   \eqn{\sigma_u^2 H_d^b} for area effects and \eqn{\sigma_a^2 h_j^b} for EA errors. Here \eqn{h} is
-#'   \eqn{f(1 - f)} of the booster prediction \eqn{f} when every sample value lies in [0, 1], and
-#'   \eqn{f} itself when every value is at least 0, divided by its sample mean, and \eqn{H_d} is its
-#'   population mean in the area. The sampling noise \code{ea_noise_var} follows the same form, with its
+#'   \eqn{m(1 - m)} when every sample value lies in [0, 1], and \eqn{m} itself when every value is at
+#'   least 0, divided by its sample mean, and \eqn{H_d} is its population mean in the area. The calibrated
+#'   prediction \eqn{m} is the mean outcome of sample rows with a similar booster prediction, from a smooth
+#'   quasi-binomial or quasi-Poisson fit. Boosters can predict a rate below 0, and \eqn{m} cannot be. The sampling noise \code{ea_noise_var} follows the same form, with its
 #'   overall level kept. One exponent \eqn{b} between 0 and 2 is estimated with \eqn{\sigma_a^2} by
 #'   maximum likelihood and reported in \code{boot_diag$boot_area_var$ea_term$var_exponent}. Give
 #'   \code{ea_noise_var} as a pooled variance divided by the EA's number of sampled households, not as

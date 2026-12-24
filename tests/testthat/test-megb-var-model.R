@@ -26,6 +26,41 @@ test_that(".megb_var_model keeps the overall scale of the area effects", {
   expect_error(povmap:::.megb_var_model(z$y - 1, z$f, z$f, z$s2, z$dom, z$dom), "negative")
 })
 
+test_that(".megb_calibrate gives the mean outcome at each prediction, inside the bounds", {
+  set.seed(3); p <- plogis(rnorm(4000, -3, 1)); y <- rbinom(4000, 15, p) / 15
+  f <- p * 1.3 - 0.05                                                    # predictions that are off, some below 0
+  m <- povmap:::.megb_calibrate(f, y, "rate")(f)
+  expect_gt(mean(f < 0), 0.3); expect_true(all(m > 0 & m < 1))
+  expect_equal(mean(m), mean(y), tolerance = 1e-6)
+  mid <- f > quantile(f, 0.05) & f < quantile(f, 0.95)
+  expect_lt(sqrt(mean((m - p)[mid]^2)), 0.15 * sqrt(mean((f - p)[mid]^2)) + 0.005)
+  cal <- povmap:::.megb_calibrate(f, y, "rate")
+  expect_equal(cal(min(f) - 1), cal(min(f))); expect_equal(cal(max(f) + 1), cal(max(f)))
+  # a level does not depend on its unit
+  expect_equal(povmap:::.megb_calibrate(f * 1000, y * 1000, "level")(f * 1000), 1000 * povmap:::.megb_calibrate(f, y, "level")(f),
+               tolerance = 1e-5)
+})
+
+test_that(".megb_calibrate and .megb_var_model work with ties, a constant prediction and few rows", {
+  cal <- function(f, y, b = "rate") povmap:::.megb_calibrate(f, y, b)(f)
+  set.seed(4); y <- rbinom(60, 10, 0.2) / 10
+  expect_equal(cal(rep(0.2, 60), y), rep(mean(y), 60))
+  two <- rep(c(0.1, 0.4), 30); expect_equal(cal(two, y), as.numeric(ave(y, two)), tolerance = 1e-6)
+  mostly <- c(rep(0.1, 50), seq(0.2, 0.5, length.out = 10)); expect_true(all(is.finite(cal(mostly, y))))
+  expect_true(all(is.finite(cal(c(0.1, 0.2, 0.3, 0.4), c(0, 0.1, 0.3, 0.2)))))
+  expect_true(all(is.finite(cal(runif(60), rep(0, 60)))))
+  dom <- rep(1:12, each = 5)
+  for (f in list(rep(0.2, 60), two, mostly)) {
+    v <- povmap:::.megb_var_model(y, f, f, rep(0.01, 60), dom, dom)
+    expect_true(all(is.finite(c(v$sigma_a2, v$b, v$u_factor, v$scale_pop, v$scale_smp)))) }
+})
+
+test_that("predictions below 0 no longer pull the variance exponent down", {
+  b <- sapply(1:6, function(i) { z <- sim_rows(i, 1.4); s <- z$f * 1.4 - 0.4 * mean(z$f) - 0.03
+    povmap:::.megb_var_model(z$y, s, s, z$s2, z$dom, z$dom)$b })
+  expect_equal(mean(b), 1.4, tolerance = 0.2)
+})
+
 test_that(".megb_ea_setup scales the EA variance by EA, and factors of 1 change nothing", {
   E <- matrix(rnorm(3 * 500, sd = 0.07), 3)
   a0 <- povmap:::.megb_ea_setup(0.002, 5, c(1, 1, 2, 3, 4), c(2, NA, 4), 1, NULL, e_smp = E)

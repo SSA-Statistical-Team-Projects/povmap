@@ -1,3 +1,9 @@
+# povmap 1.0.8.9049 (development): megb() bootstrap variances follow calibrated predictions
+
+* **Change in uncertainty.** `megb(boot_var_model = "predicted")`, the default, now lets the bootstrap variances follow the calibrated prediction, which is the mean outcome of sample rows with a similar booster prediction. It used the booster prediction itself. MSEs and intervals change. Point estimates do not change, and neither does anything under `"constant"`.
+* Boosters can predict a rate below 0. All such predictions counted as 0.001 in the variance formula, which pulled the estimated exponent down and left the MSE too large where the outcome is rare. In simulations with low rates the estimated MSE over the actual MSE in the lowest third of areas fell by about 10 to 20%, for example from 2.6 to 2.1. It stays too large there. Coverage did not change, and other settings changed little. The mean MSE over all areas also changed little.
+* `splines`, which comes with R, is now imported.
+
 # povmap 1.0.8.9048 (development): megb() bootstrap variances follow the predicted level by default
 
 * **Default change.** `megb(boot_var_model = c("predicted", "constant"))`. MSEs and intervals change in calls that give `ea_noise_var` with `transformation = "no"`. Point estimates do not change. `boot_var_model = "constant"` gives the output of 1.0.8.9047 with its default exactly.
